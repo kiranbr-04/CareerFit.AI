@@ -1,0 +1,133 @@
+{
+  "accuracy": 1.0,
+  "macro_precision": 1.0,
+  "macro_recall": 1.0,
+  "macro_f1": 1.0,
+  "weighted_precision": 1.0,
+  "weighted_recall": 1.0,
+  "weighted_f1": 1.0,
+  "brier_score": 0.0569,
+  "class_names": [
+    "Exact match",
+    "Equivalent skill",
+    "Related skill",
+    "Mentioned but insufficient evidence",
+    "Missing",
+    "Uncertain"
+  ],
+  "per_class_metrics": [
+    {
+      "class_name": "Exact match",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "support": 6
+    },
+    {
+      "class_name": "Equivalent skill",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "support": 6
+    },
+    {
+      "class_name": "Related skill",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "support": 6
+    },
+    {
+      "class_name": "Mentioned but insufficient evidence",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "support": 6
+    },
+    {
+      "class_name": "Missing",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "support": 6
+    },
+    {
+      "class_name": "Uncertain",
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "support": 6
+    }
+  ],
+  "confusion_matrix": [
+    [
+      6,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      6,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      6,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      6,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      6,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      6
+    ]
+  ],
+  "dataset_total_samples": 144,
+  "train_samples": 78,
+  "validation_samples": 30,
+  "test_samples": 36,
+  "train_groups": 13,
+  "validation_groups": 5,
+  "test_groups": 6,
+  "leakage_verified_disjoint_groups": true,
+  "calibration_method": "sigmoid_on_validation_split",
+  "feature_names": [
+    "exact_keyword_match",
+    "alias_match",
+    "semantic_similarity",
+    "context_similarity",
+    "evidence_section_score",
+    "experience_context_score",
+    "skill_category_match",
+    "negation_indicator",
+    "learning_indicator",
+    "requirement_importance"
+  ]
+}

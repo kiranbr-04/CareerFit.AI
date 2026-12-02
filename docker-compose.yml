@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: careerfit-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: careerfit
+      POSTGRES_PASSWORD: careerfit_dev_password
+      POSTGRES_DB: careerfit_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - careerfit_pgdata:/var/lib/postgresql/data
+      - ./backend/db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U careerfit -d careerfit_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: careerfit-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://careerfit:careerfit_dev_password@postgres:5432/careerfit_db
+      CORS_ORIGINS: http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-careerfit-docker-dev-secret-change-me}
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: careerfit-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "3000:80"
+
+volumes:
+  careerfit_pgdata:
