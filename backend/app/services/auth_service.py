@@ -1,177 +1,259 @@
-"""Authentication, salted PBKDF2 password hashing, signed bearer tokens, and ownership enforcement."""
+"""Authentication business logic: registration, Argon2id verification, email verification, reset, sessions."""
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import json
-import secrets
-import time
-from typing import Optional
+from datetime import datetime, timedelta, timezone
+from typing import Optional, Tuple
 from uuid import UUID
 
-from fastapi import Depends, Header, HTTPException, status
-from sqlalchemy import select
+from fastapi import HTTPException, status
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database import get_db
-from app.database.models import User
-from app.database.repositories import get_or_create_default_user
-from app.services.text_preprocessor import mask_email
-
-PBKDF2_ITERATIONS = 210_000
-
-
-def hash_password(password: str) -> str:
-    """Hash a password with a cryptographically random 16-byte salt using PBKDF2-HMAC-SHA256."""
-    salt = secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
-    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${dk.hex()}"
-
-
-def verify_password(plain_password: str, stored_hash: Optional[str]) -> bool:
-    """Verify a password against a stored PBKDF2-HMAC-SHA256 hash using constant-time comparison."""
-    if not stored_hash or "$" not in stored_hash:
-        return False
-    try:
-        alg, iter_str, salt_hex, hash_hex = stored_hash.split("$", 3)
-        if alg != "pbkdf2_sha256":
-            return False
-        iterations = int(iter_str)
-        salt = bytes.fromhex(salt_hex)
-        expected = bytes.fromhex(hash_hex)
-    except Exception:
-        return False
-
-    dk = hashlib.pbkdf2_hmac("sha256", plain_password.encode("utf-8"), salt, iterations)
-    return hmac.compare_digest(dk, expected)
+from app.core.rate_limiter import login_rate_limiter
+from app.core.security import (
+    create_access_token,
+    generate_secure_token,
+    hash_password,
+    hash_token,
+    verify_password,
+)
+from app.database.auth_schemas import (
+    AuthResponse,
+    ForgotPasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+    UserPublic,
+)
+from app.database.models import AuthToken, User
+from app.services.email_service import send_auth_email
 
 
-def _b64url_encode(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+def to_user_public(user: User) -> UserPublic:
+    return UserPublic(
+        id=user.id,
+        full_name=user.full_name,
+        email=user.email,
+        phone_number=user.phone_number,
+        is_verified=user.is_verified,
+        created_at=user.created_at,
+        last_login_at=user.last_login_at,
+    )
 
 
-def _b64url_decode(data: str) -> bytes:
-    padding = "=" * ((4 - len(data) % 4) % 4)
-    return base64.urlsafe_b64decode(data + padding)
+def _create_single_use_token(
+    db: Session,
+    *,
+    user_id: UUID,
+    token_type: str,
+    expires_delta: timedelta,
+) -> str:
+    raw = generate_secure_token()
+    now = datetime.now(timezone.utc)
+    # Invalidate prior unused tokens of the same type for hygiene
+    db.execute(
+        update(AuthToken)
+        .where(
+            AuthToken.user_id == user_id,
+            AuthToken.token_type == token_type,
+            AuthToken.used_at.is_(None),
+            AuthToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    db.add(
+        AuthToken(
+            user_id=user_id,
+            token_hash=hash_token(raw),
+            token_type=token_type,
+            expires_at=now + expires_delta,
+        )
+    )
+    db.flush()
+    return raw
 
 
-def create_access_token(user_id: UUID, email: str) -> str:
-    """Create an HMAC-SHA256 signed bearer token containing user_id and expiration."""
-    settings = get_settings()
-    now = int(time.time())
-    exp = now + max(1, settings.auth_token_expire_hours) * 3600
-    payload = {
-        "sub": str(user_id),
-        "email": email,
-        "iat": now,
-        "exp": exp,
-    }
-    payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
-    sig = hmac.new(
-        settings.auth_secret_key.encode("utf-8"),
-        payload_b64.encode("ascii"),
-        hashlib.sha256,
-    ).digest()
-    return f"{payload_b64}.{_b64url_encode(sig)}"
+def register_user(db: Session, payload: RegisterRequest) -> AuthResponse:
+    normalized_email = payload.email.strip().lower()
 
-
-def decode_access_token(token: str) -> dict:
-    """Verify HMAC signature and expiration, returning payload dict."""
-    settings = get_settings()
-    if not token or "." not in token:
-        raise ValueError("Invalid token format.")
-    payload_b64, sig_b64 = token.split(".", 1)
-    expected_sig = hmac.new(
-        settings.auth_secret_key.encode("utf-8"),
-        payload_b64.encode("ascii"),
-        hashlib.sha256,
-    ).digest()
-    actual_sig = _b64url_decode(sig_b64)
-    if not hmac.compare_digest(expected_sig, actual_sig):
-        raise ValueError("Invalid token signature.")
-    payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
-    if int(payload.get("exp", 0)) < int(time.time()):
-        raise ValueError("Token has expired.")
-    return payload
-
-
-def register_user(db: Session, *, name: str, email: str, password: str) -> tuple[User, str]:
-    normalized_email = email.strip().lower()
     existing = db.execute(select(User).where(User.email == normalized_email)).scalar_one_or_none()
     if existing is not None:
-        raise ValueError("An account with this email address already exists.")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email address already exists.",
+        )
 
+    now = datetime.now(timezone.utc)
     user = User(
-        display_name=name.strip(),
+        display_name=payload.full_name,
+        full_name=payload.full_name,
         email=normalized_email,
-        email_masked=mask_email(normalized_email),
-        password_hash=hash_password(password),
+        phone_number=payload.phone_number,
+        password_hash=hash_password(payload.password),
+        is_verified=True,
+        is_active=True,
+        terms_accepted=True,
+        terms_accepted_at=now,
     )
     db.add(user)
     db.commit()
     db.refresh(user)
-    token = create_access_token(user.id, normalized_email)
-    return user, token
+
+    return AuthResponse(
+        message="Account created successfully! You can now sign in to your account.",
+        user=to_user_public(user),
+    )
 
 
-def authenticate_user(db: Session, *, email: str, password: str) -> tuple[User, str]:
-    normalized_email = email.strip().lower()
+def authenticate_user(
+    db: Session,
+    payload: LoginRequest,
+    *,
+    client_ip: str,
+) -> Tuple[AuthResponse, str, int]:
+    settings = get_settings()
+    normalized_email = payload.email.strip().lower()
+    rate_key = f"{client_ip}:{normalized_email}"
+
+    login_rate_limiter.check_and_consume(
+        rate_key,
+        max_attempts=settings.login_rate_limit_attempts,
+        window_seconds=settings.login_rate_limit_window_seconds,
+    )
+
     user = db.execute(select(User).where(User.email == normalized_email)).scalar_one_or_none()
-    if user is None or not verify_password(password, user.password_hash):
-        raise PermissionError("Invalid email or password.")
-    token = create_access_token(user.id, normalized_email)
-    return user, token
+    if user is None or not verify_password(payload.password, user.password_hash):
+        login_rate_limiter.record_failure(rate_key, settings.login_rate_limit_window_seconds)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email address or password.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is currently disabled.",
+        )
+
+    login_rate_limiter.reset(rate_key)
+    now = datetime.now(timezone.utc)
+    expires_delta = (
+        timedelta(days=settings.remember_me_expire_days)
+        if payload.remember_me
+        else timedelta(minutes=settings.access_token_expire_minutes)
+    )
+    expires_seconds = int(expires_delta.total_seconds())
+
+    session_record = AuthToken(
+        user_id=user.id,
+        token_hash=hash_token(generate_secure_token()),
+        token_type="session",
+        remember_me=payload.remember_me,
+        expires_at=now + expires_delta,
+    )
+    db.add(session_record)
+    user.last_login_at = now
+    db.flush()
+
+    access_token = create_access_token(
+        user_id=user.id,
+        session_id=session_record.id,
+        expires_delta=expires_delta,
+    )
+    db.commit()
+    db.refresh(user)
+
+    resp = AuthResponse(
+        message="Signed in successfully.",
+        access_token=access_token,
+        token_type="bearer",
+        expires_in_seconds=expires_seconds,
+        user=to_user_public(user),
+    )
+    return resp, access_token, expires_seconds
 
 
-def get_current_user_optional(
-    authorization: Optional[str] = Header(default=None),
-    db: Session = Depends(get_db),
-) -> Optional[User]:
-    """
-    Resolve authenticated user from Authorization Bearer header when provided.
-    Returns None when no Authorization header is sent so anonymous personal workspace
-    requests continue functioning seamlessly.
-    """
-    if not authorization:
-        return None
-    parts = authorization.strip().split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authorization header.")
-    try:
-        payload = decode_access_token(parts[1].strip())
-        user_id = UUID(payload["sub"])
-    except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired session token.") from exc
+def revoke_session_token(db: Session, *, session_id: UUID) -> None:
+    session_row = db.get(AuthToken, session_id)
+    if session_row is not None and session_row.revoked_at is None:
+        session_row.revoked_at = datetime.now(timezone.utc)
+        db.commit()
 
-    user = db.get(User, user_id)
+
+def initiate_password_reset(db: Session, payload: ForgotPasswordRequest) -> AuthResponse:
+    settings = get_settings()
+    normalized_email = payload.email.strip().lower()
+    user = db.execute(select(User).where(User.email == normalized_email)).scalar_one_or_none()
+
+    generic_msg = "If an account exists for that email address, a password reset link has been sent."
+    if user is None or not user.is_active:
+        return AuthResponse(message=generic_msg)
+
+    raw_token = _create_single_use_token(
+        db,
+        user_id=user.id,
+        token_type="password_reset",
+        expires_delta=timedelta(minutes=settings.password_reset_expire_minutes),
+    )
+    db.commit()
+
+    reset_url = f"{settings.frontend_url.rstrip('/')}/reset-password?token={raw_token}"
+    preview = send_auth_email(
+        to_email=user.email,
+        subject="Reset your CareerFit AI password",
+        body_text=(
+            f"Hi {user.full_name},\n\n"
+            f"Use the link below within {settings.password_reset_expire_minutes} minutes to reset your password:"
+        ),
+        action_url=reset_url,
+        raw_token=raw_token,
+    )
+    return AuthResponse(
+        message=generic_msg,
+        dev_preview_url=preview["preview_url"] if preview else None,
+        dev_preview_token=preview["preview_token"] if preview else None,
+    )
+
+
+def complete_password_reset(db: Session, payload: ResetPasswordRequest) -> AuthResponse:
+    token_hash = hash_token(payload.token.strip())
+    token_row = db.execute(
+        select(AuthToken).where(
+            AuthToken.token_hash == token_hash,
+            AuthToken.token_type == "password_reset",
+        )
+    ).scalar_one_or_none()
+
+    now = datetime.now(timezone.utc)
+    if (
+        token_row is None
+        or token_row.used_at is not None
+        or token_row.revoked_at is not None
+        or token_row.expires_at.replace(tzinfo=timezone.utc) <= now
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password reset link is invalid or has expired.",
+        )
+
+    user = db.get(User, token_row.user_id)
     if user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User account not found.")
-    return user
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Associated user account not found.")
 
+    user.password_hash = hash_password(payload.new_password)
+    token_row.used_at = now
+    # Revoke all active sessions after password reset
+    db.execute(
+        update(AuthToken)
+        .where(
+            AuthToken.user_id == user.id,
+            AuthToken.token_type == "session",
+            AuthToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    db.commit()
 
-def resolve_effective_owner_id(db: Session, current_user: Optional[User]) -> UUID:
-    if current_user is not None:
-        return current_user.id
-    return get_or_create_default_user(db).id
-
-
-def verify_ownership(record_user_id: Optional[UUID], current_user: Optional[User], db: Session) -> None:
-    """
-    Enforce record ownership:
-    - Authenticated users can only access/delete records belonging to them.
-    - Anonymous workspace requests can only access/delete default workspace records (not private user records).
-    """
-    if current_user is not None:
-        if record_user_id != current_user.id:
-            raise PermissionError("You do not have permission to access or modify this record.")
-        return
-
-    # Anonymous workspace: allow legacy NULL or default workspace user records, block private registered-user records
-    if record_user_id is None:
-        return
-    default_user = get_or_create_default_user(db)
-    if record_user_id != default_user.id:
-        raise PermissionError("Authentication is required to access another user's private record.")
+    return AuthResponse(message="Password updated successfully. You may now sign in with your new password.")

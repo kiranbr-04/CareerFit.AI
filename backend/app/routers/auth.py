@@ -1,54 +1,99 @@
-"""Authentication endpoints for user registration, login, and profile retrieval."""
+"""Authentication REST endpoints: register, login, logout, forgot/reset password, profile."""
 
 from __future__ import annotations
 
 from typing import Optional
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
+from app.core.security import (
+    COOKIE_NAME,
+    decode_access_token,
+    extract_raw_jwt_from_request,
+    get_current_user,
+)
 from app.database import get_db
+from app.database.auth_schemas import (
+    AuthResponse,
+    ForgotPasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+    UserPublic,
+)
 from app.database.models import User
-from app.database.repositories import get_or_create_default_user
-from app.database.schemas import AuthTokenResponse, UserLoginRequest, UserProfile, UserRegisterRequest
-from app.services.auth_service import authenticate_user, get_current_user_optional, register_user
+from app.services.auth_service import (
+    authenticate_user,
+    complete_password_reset,
+    initiate_password_reset,
+    register_user,
+    revoke_session_token,
+    to_user_public,
+)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
+_optional_bearer = HTTPBearer(auto_error=False)
 
 
-def _to_profile(user: User) -> UserProfile:
-    return UserProfile(
-        id=user.id,
-        name=user.display_name,
-        email=user.email,
-        created_at=user.created_at,
-    )
+@router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthResponse:
+    return register_user(db, payload)
 
 
-@router.post("/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED, summary="Register a new user account")
-def register(payload: UserRegisterRequest, db: Session = Depends(get_db)) -> AuthTokenResponse:
-    try:
-        user, token = register_user(db, name=payload.name, email=payload.email, password=payload.password)
-        return AuthTokenResponse(access_token=token, user=_to_profile(user))
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-
-
-@router.post("/login", response_model=AuthTokenResponse, summary="Authenticate user and return bearer token")
-def login(payload: UserLoginRequest, db: Session = Depends(get_db)) -> AuthTokenResponse:
-    try:
-        user, token = authenticate_user(db, email=payload.email, password=payload.password)
-        return AuthTokenResponse(access_token=token, user=_to_profile(user))
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
-
-
-@router.get("/me", response_model=UserProfile, summary="Get current active user profile")
-def get_me(
-    current_user: Optional[User] = Depends(get_current_user_optional),
+@router.post("/login", response_model=AuthResponse)
+def login(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
-) -> UserProfile:
-    user = current_user or get_or_create_default_user(db)
-    if current_user is None:
-        db.commit()
-    return _to_profile(user)
+) -> AuthResponse:
+    settings = get_settings()
+    client_ip = request.client.host if request.client else "unknown"
+    auth_resp, access_token, expires_seconds = authenticate_user(db, payload, client_ip=client_ip)
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=access_token,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        max_age=expires_seconds,
+        path="/",
+    )
+    return auth_resp
+
+
+@router.post("/logout", response_model=AuthResponse)
+def logout(
+    request: Request,
+    response: Response,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_optional_bearer),
+    db: Session = Depends(get_db),
+) -> AuthResponse:
+    raw_token = extract_raw_jwt_from_request(request, credentials)
+    if raw_token:
+        try:
+            payload = decode_access_token(raw_token)
+            revoke_session_token(db, session_id=UUID(payload["sid"]))
+        except Exception:
+            pass
+    response.delete_cookie(key=COOKIE_NAME, path="/")
+    return AuthResponse(message="Logged out successfully.")
+
+
+@router.get("/me", response_model=UserPublic)
+def get_me(current_user: User = Depends(get_current_user)) -> UserPublic:
+    return to_user_public(current_user)
+
+
+@router.post("/forgot-password", response_model=AuthResponse)
+def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)) -> AuthResponse:
+    return initiate_password_reset(db, payload)
+
+
+@router.post("/reset-password", response_model=AuthResponse)
+def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)) -> AuthResponse:
+    return complete_password_reset(db, payload)

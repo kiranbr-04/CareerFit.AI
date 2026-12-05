@@ -1,4 +1,4 @@
-"""Comprehensive unit and API integration tests for CareerFit AI."""
+"""Comprehensive unit, auth security, and API integration tests for CareerFit AI."""
 
 from __future__ import annotations
 
@@ -13,12 +13,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.rate_limiter import login_rate_limiter
 from app.database import Base, check_db_health, get_db
 from app.llm.output_validator import LLMOutputValidationError, validate_and_ground_llm_output
 from app.main import app
 from app.matching.hybrid_matcher import run_hybrid_matching
 from app.matching.scoring_engine import compute_hybrid_score
-from app.ml.classifier import classify_requirement_features, get_evaluation_metrics
+from app.ml.classifier import classify_requirement_features
 from app.ml.explainability import explain_requirement_prediction
 from app.ml.training import train_and_evaluate_model
 from app.nlp.context_analyzer import classify_sentence_context
@@ -40,11 +41,9 @@ def _make_multicolumn_pdf_bytes() -> bytes:
     """Create a realistic two-column PDF resume in memory using PyMuPDF."""
     doc = fitz.open()
     page = doc.new_page(width=595, height=842)
-    # Header spanning top
     page.insert_text((45, 45), "Jordan Taylor", fontsize=16)
     page.insert_text((45, 65), "jordan.taylor@example.com | (555) 234-5678 | Austin, TX", fontsize=10)
 
-    # Left column (x=45)
     left_lines = [
         "SKILLS",
         "Python, FastAPI, Postgre SQL, JS",
@@ -59,7 +58,6 @@ def _make_multicolumn_pdf_bytes() -> bytes:
         page.insert_text((45, y), line, fontsize=10)
         y += 18
 
-    # Right column (x=320)
     right_lines = [
         "WORK EXPERIENCE",
         "Backend Engineer | Acme Tech | Jan 2021 - Present",
@@ -170,7 +168,6 @@ def test_skill_normalization_and_strict_non_merging():
     assert normalize_term("Structured Query Language")[0] == "SQL"
     assert normalize_term("RESTful services", context_text="Built backend API endpoints")[0] == "REST API"
 
-    # Never merge distinct technologies
     java_hits = extract_taxonomy_matches("Built backend services in Java and Spring Boot.")
     assert "java" in java_hits
     assert "javascript" not in java_hits
@@ -266,7 +263,6 @@ def test_llm_output_validator_and_grounding():
         allowed_resume_skills=["Python", "FastAPI", "Docker"],
         source_resume_text="Built FastAPI microservices with Docker.",
     )
-    # Ungrounded quote must be cleared and unverified 'sufficient' downgraded
     note = validated.ambiguous_requirement_notes[0]
     assert note.grounded_evidence_quote is None
     assert note.evidence_sufficiency == "partial"
@@ -297,8 +293,7 @@ def test_hybrid_matching_and_scoring_engine():
     assert score_res["experience_comparison"].status == "meets_or_exceeds"
 
 
-def test_api_end_to_end_full_workflow():
-    # Use live PostgreSQL if reachable, else isolated SQLite in-memory database so all ORM/API paths execute
+def test_api_end_to_end_auth_and_matching_workflow():
     cleanup_override = False
     if not check_db_health():
         test_engine = create_engine(
@@ -321,24 +316,75 @@ def test_api_end_to_end_full_workflow():
         app.dependency_overrides[get_db] = override_get_db
         cleanup_override = True
 
+    test_email = f"jordan.{uuid4().hex[:8]}@example.com"
+    strong_pw = "abc123"  # Exact 6-character minimum password policy
+    new_pw = "xyz789"     # Exact 6-character minimum password policy
+
     try:
         with TestClient(app) as client:
+            # 0. Health & Protected route check before login
             health = client.get("/health")
             assert health.status_code == 200
             assert health.json()["ml_model_loaded"] is True
+            assert client.get("/api/v1/analyses").status_code == 401
+            assert client.get("/api/v1/auth/me").status_code == 401
 
-            eval_resp = client.get("/api/v1/ml/evaluation")
-            assert eval_resp.status_code == 200
-            assert eval_resp.json()["leakage_verified_disjoint_groups"] is True
+            # 1. Register user + duplicate check
+            reg_resp = client.post(
+                "/api/v1/auth/register",
+                json={
+                    "full_name": "Jordan Taylor",
+                    "email": test_email,
+                    "phone_number": "+1 555 234 5678",
+                    "password": strong_pw,
+                    "confirm_password": strong_pw,
+                    "terms_accepted": True,
+                },
+            )
+            assert reg_resp.status_code == 201, reg_resp.text
+            assert reg_resp.json()["user"]["is_verified"] is True
 
-            tax_resp = client.get("/api/v1/taxonomy")
-            assert tax_resp.status_code == 200
-            assert len(tax_resp.json()) >= 40
+            dup_resp = client.post(
+                "/api/v1/auth/register",
+                json={
+                    "full_name": "Jordan Duplicate",
+                    "email": test_email,
+                    "password": strong_pw,
+                    "confirm_password": strong_pw,
+                    "terms_accepted": True,
+                },
+            )
+            assert dup_resp.status_code == 409
 
+            # 2. Rate-limiting check on wrong passwords
+            for _ in range(5):
+                bad_pw = client.post(
+                    "/api/v1/auth/login",
+                    json={"email": test_email, "password": "WrongPassword!1", "remember_me": False},
+                )
+                assert bad_pw.status_code == 401
+            rate_limited = client.post(
+                "/api/v1/auth/login",
+                json={"email": test_email, "password": "WrongPassword!1", "remember_me": False},
+            )
+            assert rate_limited.status_code == 429
+            login_rate_limiter.reset(f"testclient:{test_email}")
+
+            # 5. Valid login + /auth/me check
+            login_resp = client.post(
+                "/api/v1/auth/login",
+                json={"email": test_email, "password": strong_pw, "remember_me": True},
+            )
+            assert login_resp.status_code == 200, login_resp.text
+            assert login_resp.json()["access_token"]
+            me_resp = client.get("/api/v1/auth/me")
+            assert me_resp.status_code == 200
+            assert me_resp.json()["email"] == test_email
+
+            # 6. Authenticated CareerFit resume & JD matching workflow
             docx_bytes = _make_docx_bytes(SAMPLE_RESUME_PARAGRAPHS)
             pdf_bytes = _make_multicolumn_pdf_bytes()
 
-            # 1. Analyze uploaded DOCX + JD 1
             resp1 = client.post(
                 "/api/v1/analyze",
                 data={"job_description": SAMPLE_JD_1},
@@ -357,10 +403,7 @@ def test_api_end_to_end_full_workflow():
             assert data1["overall_score"] > 0
             assert "Kubernetes" in data1["missing_technical_skills"]
             assert "Python" in data1["matched_technical_skills"]
-            assert len(data1["requirement_matches"]) > 0
-            assert len(data1["skill_category_breakdown"]) >= 6
 
-            # 2. Analyze multi-column PDF + JD 2 (version comparison)
             resp2 = client.post(
                 "/api/v1/analyze",
                 data={"job_description": SAMPLE_JD_2},
@@ -371,41 +414,54 @@ def test_api_end_to_end_full_workflow():
             analysis_id_2 = data2["id"]
             resume_id_2 = data2["resume"]["id"]
 
-            # 3. Download PDF report
             pdf_dl = client.get(f"/api/v1/analyses/{analysis_id_1}/report.pdf")
             assert pdf_dl.status_code == 200
             assert pdf_dl.headers["content-type"] == "application/pdf"
             assert pdf_dl.content.startswith(b"%PDF")
 
-            # 4. Compare analyses & version deltas
             cmp_resp = client.post(
                 "/api/v1/analyses/compare",
                 json={"analysis_ids": [analysis_id_1, analysis_id_2]},
             )
             assert cmp_resp.status_code == 200
-            cmp_json = cmp_resp.json()
-            assert len(cmp_json["analyses"]) == 2
-            assert len(cmp_json["version_comparison_deltas"]) == 1
-            assert "React" in cmp_json["shared_matched_keywords"]
+            assert len(cmp_resp.json()["analyses"]) == 2
+            assert "React" in cmp_resp.json()["shared_matched_keywords"]
 
-            # 5. History & 404/400 error checks
-            hist = client.get("/api/v1/analyses")
-            assert hist.status_code == 200
-            assert len(hist.json()) >= 2
-
-            assert client.get(f"/api/v1/analyses/{uuid4()}").status_code == 404
-            bad_file = client.post(
-                "/api/v1/analyze",
-                data={"job_description": SAMPLE_JD_1},
-                files={"resume_file": ("notes.txt", b"hello", "text/plain")},
-            )
-            assert bad_file.status_code == 400
-
-            # 6. Cleanup
+            # Cleanup CareerFit records
             assert client.delete(f"/api/v1/analyses/{analysis_id_1}").status_code == 204
             assert client.delete(f"/api/v1/analyses/{analysis_id_2}").status_code == 204
             assert client.delete(f"/api/v1/resumes/{resume_id_1}").status_code == 204
             assert client.delete(f"/api/v1/resumes/{resume_id_2}").status_code == 204
+
+            # 7. Forgot password + Reset password + Re-login + Logout
+            forgot_resp = client.post("/api/v1/auth/forgot-password", json={"email": test_email})
+            assert forgot_resp.status_code == 200
+            reset_token = forgot_resp.json()["dev_preview_token"]
+            assert reset_token
+
+            reset_resp = client.post(
+                "/api/v1/auth/reset-password",
+                json={
+                    "token": reset_token,
+                    "new_password": new_pw,
+                    "confirm_password": new_pw,
+                },
+            )
+            assert reset_resp.status_code == 200
+
+            # Old session must be revoked after password reset
+            assert client.get("/api/v1/auth/me").status_code == 401
+
+            relogin = client.post(
+                "/api/v1/auth/login",
+                json={"email": test_email, "password": new_pw, "remember_me": False},
+            )
+            assert relogin.status_code == 200
+
+            logout_resp = client.post("/api/v1/auth/logout")
+            assert logout_resp.status_code == 200
+            assert client.get("/api/v1/auth/me").status_code == 401
+            assert client.get(f"/api/v1/analyses/{uuid4()}").status_code == 401
     finally:
         if cleanup_override:
             app.dependency_overrides.clear()

@@ -1,4 +1,4 @@
-"""REST endpoints for creating, listing, inspecting, and deleting job descriptions."""
+"""Protected REST endpoints for parsing and listing user job descriptions."""
 
 from __future__ import annotations
 
@@ -9,17 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.security import get_current_user
 from app.database import get_db
-from app.database.models import User
+from app.database.models import JobDescription, User
 from app.database.repositories import create_jd_record
 from app.database.schemas import JobDescriptionDetail
 from app.services.analysis_service import build_jd_detail
-from app.services.auth_service import get_current_user_optional, resolve_effective_owner_id
-from app.services.history_service import (
-    delete_job_description,
-    get_job_description_detail,
-    list_job_descriptions,
-)
+from app.services.history_service import list_job_descriptions
 from app.services.jd_parser import JobDescriptionValidationError, parse_job_description
 
 router = APIRouter(prefix="/api/v1/job-descriptions", tags=["Job Descriptions"])
@@ -28,24 +24,17 @@ router = APIRouter(prefix="/api/v1/job-descriptions", tags=["Job Descriptions"])
 class JobDescriptionCreateRequest(BaseModel):
     raw_text: str = Field(..., min_length=30)
     job_title: Optional[str] = None
-    company_name: Optional[str] = None
 
 
 @router.post("", response_model=JobDescriptionDetail, status_code=status.HTTP_201_CREATED, summary="Parse and save a job description")
 def create_job_description(
     payload: JobDescriptionCreateRequest,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> JobDescriptionDetail:
     try:
         parsed = parse_job_description(payload.raw_text, payload.job_title)
-        owner_id = resolve_effective_owner_id(db, current_user)
-        record = create_jd_record(
-            db,
-            parsed_jd=parsed,
-            user_id=owner_id,
-            company_name=payload.company_name,
-        )
+        record = create_jd_record(db, parsed_jd=parsed, user_id=current_user.id)
         db.commit()
         db.refresh(record)
         return build_jd_detail(record)
@@ -55,35 +44,32 @@ def create_job_description(
 
 @router.get("", response_model=list[JobDescriptionDetail], summary="List saved job descriptions")
 def get_job_descriptions(
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[JobDescriptionDetail]:
-    return list_job_descriptions(db, current_user=current_user)
+    return list_job_descriptions(db, user_id=current_user.id)
 
 
 @router.get("/{jd_id}", response_model=JobDescriptionDetail, summary="Get parsed job description by ID")
 def get_job_description(
     jd_id: UUID,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> JobDescriptionDetail:
-    try:
-        return get_job_description_detail(db, jd_id, current_user=current_user)
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    record = db.get(JobDescription, jd_id)
+    if record is None or record.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found.")
+    return build_jd_detail(record)
 
 
-@router.delete("/{jd_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a saved job description and its analyses")
+@router.delete("/{jd_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Delete a saved job description")
 def remove_job_description(
     jd_id: UUID,
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> None:
-    try:
-        delete_job_description(db, jd_id, current_user=current_user)
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    record = db.get(JobDescription, jd_id)
+    if record is None or record.user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job description not found.")
+    db.delete(record)
+    db.commit()

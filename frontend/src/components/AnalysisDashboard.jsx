@@ -4,10 +4,10 @@ import {
   CheckCircle2,
   Download,
   FileText,
+  GitCompare,
   GraduationCap,
   Layers,
   ShieldCheck,
-  Sparkles,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -325,7 +325,7 @@ export default function AnalysisDashboard({ analysis }) {
           {/* Related Skills (Non-Equivalent) */}
           <div className="card-subtle">
             <h3 style={{ margin: "0 0 10px", fontSize: "15px", display: "flex", alignItems: "center", gap: "6px", color: "#1d4ed8" }}>
-              <Sparkles size={16} />
+              <GitCompare size={16} strokeWidth={2} />
               <span>Related Skills — Distinct Technologies ({semantic_matches.length})</span>
             </h3>
             <p style={{ margin: "0 0 8px", fontSize: "12.5px", color: "#64748b" }}>

@@ -1,4 +1,4 @@
-"""Orchestrates end-to-end resume & JD parsing, hybrid matching, scoring, explanation, and PostgreSQL persistence."""
+"""Orchestrates end-to-end resume & JD parsing, hybrid AI/ML matching, SHAP, LLM, and user-scoped persistence."""
 
 from __future__ import annotations
 
@@ -12,10 +12,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database.models import (
     AnalysisResult,
-    AnalysisSkill,
-    EducationComparisonRecord,
     EvidenceRecord,
-    ExperienceComparisonRecord,
     JobDescription,
     RequirementMatch,
     Resume,
@@ -24,7 +21,6 @@ from app.database.repositories import (
     create_jd_record,
     create_resume_record,
     get_analysis_with_relations,
-    get_or_create_default_user,
 )
 from app.database.schemas import (
     AnalysisResultResponse,
@@ -50,7 +46,6 @@ from app.llm.explanation_service import generate_structured_explanation
 from app.matching.hybrid_matcher import run_hybrid_matching
 from app.matching.scoring_engine import compute_hybrid_score
 from app.nlp.skill_extractor import extract_skills_and_keywords
-from app.services.auth_service import verify_ownership
 from app.services.jd_parser import parse_job_description
 from app.services.resume_parser import parse_resume_file
 
@@ -90,7 +85,6 @@ def build_jd_detail(jd: JobDescription) -> JobDescriptionDetail:
     return JobDescriptionDetail(
         id=jd.id,
         title=jd.title,
-        company_name=jd.company_name,
         raw_text=jd.raw_text,
         structured_data=JobDescriptionStructuredData(**(jd.structured_data or {})),
         created_at=jd.created_at,
@@ -117,11 +111,6 @@ def serialize_analysis_result(analysis: AnalysisResult) -> AnalysisResultRespons
             match_classification=rm.match_classification,
             match_type=rm.match_type,
             evidence_classification=rm.evidence_classification,
-            source_section=(
-                rm.evidence_records[0].section_type
-                if rm.evidence_records
-                else None
-            ),
             calibrated_confidence=rm.calibrated_confidence,
             confidence_note=(
                 f"Calibrated probability ({rm.calibrated_confidence * 100:.1f}%)"
@@ -134,7 +123,6 @@ def serialize_analysis_result(analysis: AnalysisResult) -> AnalysisResultRespons
             explanation=rm.explanation,
             matched_skills=list(rm.matched_skills or []),
             missing_skills=list(rm.missing_skills or []),
-            related_skills=[],
             evidence_records=[
                 EvidenceItem(
                     section_type=ev.section_type,
@@ -162,11 +150,6 @@ def serialize_analysis_result(analysis: AnalysisResult) -> AnalysisResultRespons
         except Exception:
             llm_out = None
 
-    sb_dict = dict(analysis.score_breakdown or {})
-    sb_comps = sb_dict.get("components", {})
-    tools_score = float(sb_comps.get("tools_and_technologies", {}).get("score", 0.0))
-    other_score = float(sb_comps.get("other_requirements", {}).get("score", analysis.responsibilities_score or 0.0))
-
     return AnalysisResultResponse(
         id=analysis.id,
         created_at=analysis.created_at,
@@ -178,8 +161,6 @@ def serialize_analysis_result(analysis: AnalysisResult) -> AnalysisResultRespons
         tfidf_similarity_score=float(analysis.tfidf_similarity_score),
         semantic_similarity_score=float(analysis.semantic_similarity_score),
         technical_skills_score=float(analysis.technical_skills_score),
-        tools_and_technologies_score=tools_score,
-        other_requirements_score=other_score,
         required_qualifications_score=float(analysis.required_qualifications_score),
         preferred_qualifications_score=float(analysis.preferred_qualifications_score),
         responsibilities_score=float(analysis.responsibilities_score),
@@ -188,7 +169,7 @@ def serialize_analysis_result(analysis: AnalysisResult) -> AnalysisResultRespons
         mandatory_coverage_pct=float(analysis.mandatory_coverage_pct),
         preferred_coverage_pct=float(analysis.preferred_coverage_pct),
         weights_used=dict(analysis.weights_used or {}),
-        score_breakdown=ScoreBreakdown(**sb_dict),
+        score_breakdown=ScoreBreakdown(**(analysis.score_breakdown or {})),
         experience_comparison=ExperienceComparison(**(analysis.experience_comparison or {})),
         education_comparison=EducationComparison(**(analysis.education_comparison or {})),
         skill_category_breakdown=[
@@ -241,10 +222,6 @@ def _rebuild_parsed_resume_from_model(resume: Resume) -> dict:
     }
 
 
-def _rebuild_parsed_jd_from_model(jd: JobDescription) -> dict:
-    return parse_job_description(jd.raw_text, jd.title)
-
-
 def parse_weights_json(weights_json: Optional[str]) -> Optional[ScoringWeightsInput]:
     if not weights_json or not weights_json.strip():
         return None
@@ -258,59 +235,47 @@ def parse_weights_json(weights_json: Optional[str]) -> Optional[ScoringWeightsIn
 async def create_and_run_analysis(
     db: Session,
     *,
+    user_id: UUID,
     job_description_text: Optional[str] = None,
     job_description_id: Optional[UUID] = None,
     job_title: Optional[str] = None,
-    company_name: Optional[str] = None,
     resume_id: Optional[UUID] = None,
     filename: Optional[str] = None,
     file_bytes: Optional[bytes] = None,
     custom_weights: Optional[ScoringWeightsInput] = None,
-    current_user=None,
 ) -> AnalysisResultResponse:
     """
-    Parse resume (or load saved resume_id), parse JD (or load saved job_description_id),
-    run hybrid matching + weighted scoring + structured explanation, and persist complete
-    normalized + JSONB records in PostgreSQL.
+    Parse resume (or load existing user-owned resume_id), parse JD (or load existing user-owned job_description_id),
+    run hybrid matching + XGBoost + SHAP + weighted scoring + structured explanation, and persist to PostgreSQL.
     """
     settings = get_settings()
-    owner_id = current_user.id if current_user is not None else get_or_create_default_user(db).id
 
     if resume_id is not None:
         resume_record = db.get(Resume, resume_id)
-        if resume_record is None:
+        if resume_record is None or resume_record.user_id != user_id:
             raise LookupError("Selected resume was not found.")
-        verify_ownership(resume_record.user_id, current_user, db)
         parsed_resume = _rebuild_parsed_resume_from_model(resume_record)
     else:
         if not filename or file_bytes is None:
             raise ValueError("Please upload a PDF or DOCX resume, or select a previously uploaded resume.")
         parsed_resume = parse_resume_file(filename, file_bytes, settings.max_resume_size_bytes)
-        resume_record = create_resume_record(db, parsed_resume=parsed_resume, user_id=owner_id)
+        resume_record = create_resume_record(db, parsed_resume=parsed_resume, user_id=user_id)
 
     if job_description_id is not None:
         jd_record = db.get(JobDescription, job_description_id)
-        if jd_record is None:
+        if jd_record is None or jd_record.user_id != user_id:
             raise LookupError("Selected job description was not found.")
-        verify_ownership(jd_record.user_id, current_user, db)
-        parsed_jd = _rebuild_parsed_jd_from_model(jd_record)
+        parsed_jd = parse_job_description(jd_record.raw_text, job_title or jd_record.title)
     else:
         if not job_description_text or not job_description_text.strip():
             raise ValueError("Please paste a job description or select a saved job description.")
         parsed_jd = parse_job_description(job_description_text, job_title)
-        jd_record = create_jd_record(
-            db,
-            parsed_jd=parsed_jd,
-            user_id=owner_id,
-            company_name=company_name,
-        )
+        jd_record = create_jd_record(db, parsed_jd=parsed_jd, user_id=user_id)
 
-    # 1. Run hybrid matching
     hybrid_result = run_hybrid_matching(parsed_resume, parsed_jd)
     kw_res = hybrid_result["keyword_result"]
     req_matches: list[RequirementMatchDetail] = hybrid_result["requirement_matches"]
 
-    # 2. Configurable weighted scoring
     scoring_result = compute_hybrid_score(
         parsed_resume=parsed_resume,
         parsed_jd=parsed_jd,
@@ -318,7 +283,6 @@ async def create_and_run_analysis(
         custom_weights=custom_weights,
     )
 
-    # 3. Structured explanation
     resume_all_skills = list(
         set(
             parsed_resume["structured_data"].get("technical_skills", [])
@@ -341,15 +305,10 @@ async def create_and_run_analysis(
         resume_text_redacted=parsed_resume.get("raw_text_redacted", parsed_resume["raw_text"]),
     )
 
-    exp_cmp: ExperienceComparison = scoring_result["experience_comparison"]
-    edu_cmp: EducationComparison = scoring_result["education_comparison"]
-
-    # 4. Persist AnalysisResult + normalized child rows in PostgreSQL
     analysis_record = AnalysisResult(
-        user_id=owner_id,
+        user_id=user_id,
         resume_id=resume_record.id,
         job_description_id=jd_record.id,
-        analysis_status="completed",
         overall_score=scoring_result["overall_score"],
         exact_keyword_score=scoring_result["exact_keyword_score"],
         normalized_keyword_score=scoring_result["normalized_keyword_score"],
@@ -365,8 +324,8 @@ async def create_and_run_analysis(
         preferred_coverage_pct=scoring_result["preferred_coverage_pct"],
         weights_used=scoring_result["weights_used"],
         score_breakdown=scoring_result["score_breakdown"].model_dump(),
-        experience_comparison=exp_cmp.model_dump(),
-        education_comparison=edu_cmp.model_dump(),
+        experience_comparison=scoring_result["experience_comparison"].model_dump(),
+        education_comparison=scoring_result["education_comparison"].model_dump(),
         skill_category_breakdown=[c.model_dump() for c in kw_res["skill_category_breakdown"]],
         keyword_analysis=hybrid_result["keyword_analysis"].model_dump(),
         semantic_matches=[s.model_dump() for s in hybrid_result["semantic_matches"]],
@@ -380,65 +339,6 @@ async def create_and_run_analysis(
     )
     db.add(analysis_record)
     db.flush()
-
-    # Normalized analysis_skills rows
-    for mk in kw_res["matched_keywords"]:
-        db.add(
-            AnalysisSkill(
-                analysis_id=analysis_record.id,
-                skill_name=mk.keyword[:160],
-                normalized_skill_name=mk.normalized_keyword[:160],
-                category=mk.category[:50],
-                requirement_level=mk.requirement_level,
-                match_status=mk.match_classification,
-                evidence_source=mk.source_section or mk.evidence_classification,
-                resume_evidence=mk.resume_evidence,
-            )
-        )
-    for miss in hybrid_result["updated_missing"]:
-        db.add(
-            AnalysisSkill(
-                analysis_id=analysis_record.id,
-                skill_name=miss.keyword[:160],
-                normalized_skill_name=miss.normalized_keyword[:160],
-                category=miss.category[:50],
-                requirement_level=miss.requirement_level,
-                match_status=miss.match_classification,
-                evidence_source=miss.closest_semantic_term,
-                resume_evidence=miss.relation_note,
-            )
-        )
-
-    # Normalized education_comparisons row
-    cand_q = edu_cmp.resume_qualifications_structured[0] if edu_cmp.resume_qualifications_structured else None
-    req_q = edu_cmp.jd_qualifications_structured[0] if edu_cmp.jd_qualifications_structured else None
-    db.add(
-        EducationComparisonRecord(
-            analysis_id=analysis_record.id,
-            resume_degree=(cand_q.display_name if cand_q else (", ".join(edu_cmp.candidate_qualifications) or None)),
-            required_degree=(req_q.display_name if req_q else (", ".join(edu_cmp.required_qualifications) or None)),
-            resume_level=cand_q.level_label if cand_q else None,
-            required_level=req_q.level_label if req_q else None,
-            discipline=(req_q.academic_discipline if req_q and req_q.academic_discipline else (cand_q.academic_discipline if cand_q else None)),
-            compatibility_status=edu_cmp.status,
-            score=float(scoring_result["education_score"]),
-            explanation=edu_cmp.summary,
-        )
-    )
-
-    # Normalized experience_comparisons row
-    db.add(
-        ExperienceComparisonRecord(
-            analysis_id=analysis_record.id,
-            required_experience=exp_cmp.required_years,
-            detected_experience=exp_cmp.full_time_years if exp_cmp.full_time_years is not None else exp_cmp.candidate_years,
-            internship_experience=exp_cmp.internship_years,
-            project_experience=f"{exp_cmp.project_count} project(s)" + (f" ({exp_cmp.project_years} yrs)" if exp_cmp.project_years else ""),
-            compatibility_status=exp_cmp.status,
-            score=float(scoring_result["experience_score"]),
-            summary=exp_cmp.summary,
-        )
-    )
 
     jd_reqs_by_text = {r.requirement_text: r.id for r in (jd_record.requirements or [])}
     sec_by_type = {s.section_type: s.id for s in (resume_record.sections or [])}
@@ -483,7 +383,7 @@ async def create_and_run_analysis(
             )
 
     db.commit()
-    reloaded = get_analysis_with_relations(db, analysis_record.id)
+    reloaded = get_analysis_with_relations(db, analysis_record.id, user_id=user_id)
     assert reloaded is not None
-    logger.info("Saved analysis %s (overall=%.2f%%).", reloaded.id, float(reloaded.overall_score))
+    logger.info("Saved analysis %s for user %s (overall=%.2f%%).", reloaded.id, user_id, float(reloaded.overall_score))
     return serialize_analysis_result(reloaded)

@@ -8,7 +8,6 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.database import check_db_health, seed_taxonomy_if_migrated
@@ -37,10 +36,10 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="CareerFit AI – Resume & Job Description Matching Analyzer",
+    title="CareerFit AI – Authenticated 3D Resume & Job Description Matching Platform",
     description=(
-        "Personal job-seeker REST API for parsing resumes (PDF/DOCX) and job descriptions, "
-        "performing hybrid NLP matching, and storing complete results in PostgreSQL."
+        "Secure authenticated REST API for user registration, password reset, "
+        "Argon2id/JWT sessions, and hybrid NLP/XGBoost/SHAP resume-to-job-description matching."
     ),
     version="2.1.0",
     lifespan=lifespan,
@@ -55,15 +54,6 @@ app.add_middleware(
 )
 
 
-@app.exception_handler(SQLAlchemyError)
-async def database_exception_handler(_request: Request, exc: SQLAlchemyError) -> JSONResponse:
-    logger.exception("Database operation failed: %s", type(exc).__name__)
-    return JSONResponse(
-        status_code=503,
-        content={"detail": "A database error occurred while processing your request. Please try again."},
-    )
-
-
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled server error: %s", type(exc).__name__)
@@ -71,18 +61,6 @@ async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSON
         status_code=500,
         content={"detail": "An unexpected error occurred while processing your request."},
     )
-
-
-@app.get("/", tags=["System"])
-def root() -> dict:
-    return {
-        "app": settings.app_name,
-        "status": "running",
-        "message": "CareerFit AI Backend API is running. Open the React web app at http://localhost:5173/ or API docs at /docs.",
-        "frontend_url": "http://localhost:5173/",
-        "docs_url": "/docs",
-        "health_url": "/health",
-    }
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])

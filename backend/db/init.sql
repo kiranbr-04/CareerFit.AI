@@ -1,22 +1,43 @@
 -- CareerFit AI Normalized PostgreSQL Schema
--- Aligned with SQLAlchemy ORM models in backend/app/database/models.py and Alembic migrations 0001 & 0002
+-- Aligned with SQLAlchemy ORM models in backend/app/database/models.py and Alembic migrations
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    display_name VARCHAR(120) NOT NULL DEFAULT 'Personal Workspace',
-    email VARCHAR(255) UNIQUE,
-    email_masked VARCHAR(255),
-    password_hash VARCHAR(255),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    full_name VARCHAR(120) NOT NULL DEFAULT 'Job Seeker',
+    email VARCHAR(255) NOT NULL UNIQUE,
+    phone_number VARCHAR(32),
+    password_hash VARCHAR(255) NOT NULL,
+    is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    terms_accepted BOOLEAN NOT NULL DEFAULT FALSE,
+    terms_accepted_at TIMESTAMPTZ,
+    last_login_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash VARCHAR(128) NOT NULL UNIQUE,
+    token_type VARCHAR(32) NOT NULL,
+    remember_me BOOLEAN NOT NULL DEFAULT FALSE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_user_id ON auth_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_auth_tokens_token_type ON auth_tokens(token_type);
+
 CREATE TABLE IF NOT EXISTS resumes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     file_name VARCHAR(255) NOT NULL,
     file_type VARCHAR(16) NOT NULL,
     file_size_bytes INTEGER NOT NULL,
@@ -35,7 +56,6 @@ CREATE TABLE IF NOT EXISTS resumes (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_resumes_user_id ON resumes(user_id);
 CREATE INDEX IF NOT EXISTS idx_resumes_content_hash ON resumes(content_hash);
 CREATE INDEX IF NOT EXISTS idx_resumes_created_at ON resumes(created_at DESC);
 
@@ -54,15 +74,13 @@ CREATE INDEX IF NOT EXISTS idx_resume_sections_resume_id ON resume_sections(resu
 
 CREATE TABLE IF NOT EXISTS job_descriptions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     title VARCHAR(255) NOT NULL,
-    company_name VARCHAR(255),
     raw_text TEXT NOT NULL,
     structured_data JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_job_descriptions_user_id ON job_descriptions(user_id);
 CREATE INDEX IF NOT EXISTS idx_job_descriptions_created_at ON job_descriptions(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS job_requirements (
@@ -100,10 +118,9 @@ CREATE INDEX IF NOT EXISTS idx_skill_aliases_alias ON skill_aliases(alias);
 
 CREATE TABLE IF NOT EXISTS analysis_results (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
     resume_id UUID NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
     job_description_id UUID NOT NULL REFERENCES job_descriptions(id) ON DELETE CASCADE,
-    analysis_status VARCHAR(32) NOT NULL DEFAULT 'completed',
     overall_score NUMERIC(5, 2) NOT NULL,
     exact_keyword_score NUMERIC(5, 2) NOT NULL,
     normalized_keyword_score NUMERIC(5, 2) NOT NULL,
@@ -134,7 +151,6 @@ CREATE TABLE IF NOT EXISTS analysis_results (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_analysis_results_user_id ON analysis_results(user_id);
 CREATE INDEX IF NOT EXISTS idx_analysis_results_created_at ON analysis_results(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_analysis_results_resume_id ON analysis_results(resume_id);
 CREATE INDEX IF NOT EXISTS idx_analysis_results_jd_id ON analysis_results(job_description_id);
@@ -177,48 +193,3 @@ CREATE TABLE IF NOT EXISTS evidence_records (
 );
 
 CREATE INDEX IF NOT EXISTS idx_evidence_records_req_match_id ON evidence_records(requirement_match_id);
-
-CREATE TABLE IF NOT EXISTS analysis_skills (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    analysis_id UUID NOT NULL REFERENCES analysis_results(id) ON DELETE CASCADE,
-    skill_name VARCHAR(160) NOT NULL,
-    normalized_skill_name VARCHAR(160) NOT NULL,
-    category VARCHAR(50) NOT NULL DEFAULT 'technical_skill',
-    requirement_level VARCHAR(20) NOT NULL DEFAULT 'general',
-    match_status VARCHAR(64) NOT NULL,
-    evidence_source VARCHAR(64),
-    resume_evidence TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_analysis_skills_analysis_id ON analysis_skills(analysis_id);
-CREATE INDEX IF NOT EXISTS idx_analysis_skills_norm_name ON analysis_skills(normalized_skill_name);
-CREATE INDEX IF NOT EXISTS idx_analysis_skills_match_status ON analysis_skills(match_status);
-
-CREATE TABLE IF NOT EXISTS education_comparisons (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    analysis_id UUID NOT NULL UNIQUE REFERENCES analysis_results(id) ON DELETE CASCADE,
-    resume_degree VARCHAR(255),
-    required_degree VARCHAR(255),
-    resume_level VARCHAR(80),
-    required_level VARCHAR(80),
-    discipline VARCHAR(160),
-    compatibility_status VARCHAR(64) NOT NULL,
-    score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
-    explanation TEXT NOT NULL DEFAULT ''
-);
-
-CREATE INDEX IF NOT EXISTS idx_education_comparisons_analysis_id ON education_comparisons(analysis_id);
-
-CREATE TABLE IF NOT EXISTS experience_comparisons (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    analysis_id UUID NOT NULL UNIQUE REFERENCES analysis_results(id) ON DELETE CASCADE,
-    required_experience DOUBLE PRECISION,
-    detected_experience DOUBLE PRECISION,
-    internship_experience DOUBLE PRECISION,
-    project_experience TEXT,
-    compatibility_status VARCHAR(64) NOT NULL,
-    score DOUBLE PRECISION NOT NULL DEFAULT 0.0,
-    summary TEXT NOT NULL DEFAULT ''
-);
-
-CREATE INDEX IF NOT EXISTS idx_experience_comparisons_analysis_id ON experience_comparisons(analysis_id);

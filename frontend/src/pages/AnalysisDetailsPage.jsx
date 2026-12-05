@@ -46,7 +46,7 @@ export default function AnalysisDetailsPage() {
   if (loading) {
     return (
       <div className="card" style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-        <Loader2 size={18} />
+        <Loader2 size={18} className="animate-spin text-blue-600" />
         <span>Loading analysis report...</span>
       </div>
     );

@@ -9,13 +9,13 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.core.security import get_current_user
 from app.database import get_db
 from app.database.models import User
 from app.database.repositories import get_taxonomy_from_db
 from app.database.schemas import AnalysisResultResponse
 from app.ml.classifier import get_evaluation_metrics
 from app.services.analysis_service import create_and_run_analysis, parse_weights_json
-from app.services.auth_service import get_current_user_optional
 from app.services.jd_parser import JobDescriptionValidationError
 from app.services.resume_parser import ResumeValidationError
 
@@ -26,24 +26,18 @@ router = APIRouter(prefix="/api/v1", tags=["Analysis"])
     "/analyze",
     response_model=AnalysisResultResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Analyze a resume against a job description",
+    summary="Analyze a resume against a job description (authenticated)",
 )
 async def analyze_resume_and_jd(
     job_description: Optional[str] = Form(default=None, description="Full text of the target job description"),
-    job_description_id: Optional[UUID] = Form(default=None, description="Existing stored job description ID to reuse"),
+    job_description_id: Optional[UUID] = Form(default=None, description="Existing stored JD ID to reuse"),
     job_title: Optional[str] = Form(default=None, description="Optional explicit job title override"),
-    company_name: Optional[str] = Form(default=None, description="Optional target company name"),
     resume_id: Optional[UUID] = Form(default=None, description="Existing stored resume ID to reuse"),
     weights: Optional[str] = Form(default=None, description="Optional JSON object overriding scoring weights"),
     resume_file: Optional[UploadFile] = File(default=None, description="Uploaded PDF or DOCX resume"),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AnalysisResultResponse:
-    """
-    Upload a PDF/DOCX resume (or reference a saved `resume_id`) and compare it
-    against a pasted job description (or saved `job_description_id`), persisting
-    complete results in PostgreSQL.
-    """
     try:
         custom_weights = parse_weights_json(weights)
         file_bytes: Optional[bytes] = None
@@ -55,22 +49,19 @@ async def analyze_resume_and_jd(
 
         return await create_and_run_analysis(
             db=db,
+            user_id=current_user.id,
             job_description_text=job_description,
             job_description_id=job_description_id,
             job_title=job_title,
-            company_name=company_name,
             resume_id=resume_id,
             filename=filename,
             file_bytes=file_bytes,
             custom_weights=custom_weights,
-            current_user=current_user,
         )
     except (ResumeValidationError, JobDescriptionValidationError, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 
 @router.get("/ml/evaluation", summary="Get XGBoost requirement matcher test-set evaluation metrics")

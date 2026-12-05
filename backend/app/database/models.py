@@ -1,4 +1,4 @@
-"""Normalized PostgreSQL / SQLAlchemy 2.0 ORM models for CareerFit AI."""
+"""Normalized PostgreSQL / SQLAlchemy 2.0 ORM models for CareerFit AI & Authentication."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 
-# Use JSONB on PostgreSQL and standard JSON on SQLite for isolated unit tests
+# Use JSONB on PostgreSQL and standard JSON on SQLite for unit tests
 JSONVariant = JSON().with_variant(JSONB, "postgresql")
 
 
@@ -32,20 +32,55 @@ def utcnow() -> datetime:
 
 
 class User(Base):
-    """Registered user account or personal workspace owner for resumes, JDs, and analyses."""
+    """Registered user account owning resumes, job descriptions, analyses, and auth tokens."""
 
     __tablename__ = "users"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="Personal Workspace")
-    email: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
-    email_masked: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="Job Seeker")
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False, default="Job Seeker")
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    phone_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    terms_accepted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
     resumes: Mapped[list["Resume"]] = relationship(back_populates="user")
     job_descriptions: Mapped[list["JobDescription"]] = relationship(back_populates="user")
     analyses: Mapped[list["AnalysisResult"]] = relationship(back_populates="user")
+    tokens: Mapped[list["AuthToken"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class AuthToken(Base):
+    """Expiring single-use verification/reset tokens and revocable active session records."""
+
+    __tablename__ = "auth_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    token_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # email_verify | password_reset | session
+    remember_me: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    user: Mapped["User"] = relationship(back_populates="tokens")
 
 
 class Resume(Base):
@@ -56,7 +91,7 @@ class Resume(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
@@ -77,7 +112,7 @@ class Resume(Base):
     structured_data: Mapped[dict] = mapped_column(JSONVariant, nullable=False, default=dict)
     extraction_metadata: Mapped[dict] = mapped_column(JSONVariant, nullable=False, default=dict)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
     user: Mapped["User | None"] = relationship(back_populates="resumes")
@@ -118,22 +153,21 @@ class ResumeSection(Base):
 
 
 class JobDescription(Base):
-    """Parsed job description text, optional company name, and categorized requirements."""
+    """Parsed job description text and categorized requirements."""
 
     __tablename__ = "job_descriptions"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
-    company_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
     structured_data: Mapped[dict] = mapped_column(JSONVariant, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     user: Mapped["User | None"] = relationship(back_populates="job_descriptions")
     requirements: Mapped[list["JobRequirement"]] = relationship(
@@ -212,14 +246,14 @@ class SkillAlias(Base):
 
 
 class AnalysisResult(Base):
-    """Stores hybrid matching scores, explanations, and links to normalized skill/education/experience rows."""
+    """Stores hybrid matching scores, ML/SHAP summaries, explanations, and comparisons."""
 
     __tablename__ = "analysis_results"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
@@ -235,7 +269,6 @@ class AnalysisResult(Base):
         nullable=False,
         index=True,
     )
-    analysis_status: Mapped[str] = mapped_column(String(32), nullable=False, default="completed")
 
     overall_score: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
     exact_keyword_score: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False)
@@ -266,7 +299,7 @@ class AnalysisResult(Base):
 
     explanation_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     explanation_source: Mapped[str] = mapped_column(String(32), nullable=False, default="deterministic")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     user: Mapped["User | None"] = relationship(back_populates="analyses")
     resume: Mapped["Resume"] = relationship(back_populates="analyses")
@@ -277,24 +310,10 @@ class AnalysisResult(Base):
         passive_deletes=True,
         order_by="RequirementMatch.order_index",
     )
-    analysis_skills: Mapped[list["AnalysisSkill"]] = relationship(
-        back_populates="analysis",
-        cascade="all, delete-orphan",
-    )
-    education_comparison_record: Mapped["EducationComparisonRecord | None"] = relationship(
-        back_populates="analysis",
-        cascade="all, delete-orphan",
-        uselist=False,
-    )
-    experience_comparison_record: Mapped["ExperienceComparisonRecord | None"] = relationship(
-        back_populates="analysis",
-        cascade="all, delete-orphan",
-        uselist=False,
-    )
 
 
 class RequirementMatch(Base):
-    """Per-requirement matching classification, confidence, and explanation."""
+    """Per-requirement matching, XGBoost classification, calibrated confidence, and SHAP explainability."""
 
     __tablename__ = "requirement_matches"
 
@@ -365,75 +384,3 @@ class EvidenceRecord(Base):
 
     requirement_match: Mapped["RequirementMatch"] = relationship(back_populates="evidence_records")
     resume_section: Mapped["ResumeSection | None"] = relationship(back_populates="evidence_records")
-
-
-class AnalysisSkill(Base):
-    """Normalized skill-level matching results persisted per analysis."""
-
-    __tablename__ = "analysis_skills"
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    analysis_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("analysis_results.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    skill_name: Mapped[str] = mapped_column(String(160), nullable=False)
-    normalized_skill_name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
-    category: Mapped[str] = mapped_column(String(50), nullable=False, default="technical_skill")
-    requirement_level: Mapped[str] = mapped_column(String(20), nullable=False, default="general")
-    match_status: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    evidence_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    resume_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
-
-    analysis: Mapped["AnalysisResult"] = relationship(back_populates="analysis_skills")
-
-
-class EducationComparisonRecord(Base):
-    """Normalized education compatibility comparison row per analysis."""
-
-    __tablename__ = "education_comparisons"
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    analysis_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("analysis_results.id", ondelete="CASCADE"),
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-    resume_degree: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    required_degree: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    resume_level: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    required_level: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    discipline: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    compatibility_status: Mapped[str] = mapped_column(String(64), nullable=False)
-    score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
-
-    analysis: Mapped["AnalysisResult"] = relationship(back_populates="education_comparison_record")
-
-
-class ExperienceComparisonRecord(Base):
-    """Normalized experience compatibility comparison row per analysis."""
-
-    __tablename__ = "experience_comparisons"
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    analysis_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True),
-        ForeignKey("analysis_results.id", ondelete="CASCADE"),
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-    required_experience: Mapped[float | None] = mapped_column(Float, nullable=True)
-    detected_experience: Mapped[float | None] = mapped_column(Float, nullable=True)
-    internship_experience: Mapped[float | None] = mapped_column(Float, nullable=True)
-    project_experience: Mapped[str | None] = mapped_column(Text, nullable=True)
-    compatibility_status: Mapped[str] = mapped_column(String(64), nullable=False)
-    score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
-
-    analysis: Mapped["AnalysisResult"] = relationship(back_populates="experience_comparison_record")

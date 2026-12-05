@@ -1,19 +1,15 @@
-"""Service for managing saved analysis history, resumes, job descriptions, ownership checks, and comparisons."""
+"""User-scoped service for managing analysis history, resume records, and comparisons."""
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.database.models import AnalysisResult, JobDescription, Resume, User
-from app.database.repositories import (
-    get_analysis_with_relations,
-    get_or_create_default_user,
-    list_analyses_with_relations,
-)
+from app.database.models import AnalysisResult, JobDescription, Resume
+from app.database.repositories import get_analysis_with_relations, list_analyses_with_relations
 from app.database.schemas import (
     AnalysisCompareResponse,
     AnalysisHistoryItem,
@@ -26,25 +22,10 @@ from app.services.analysis_service import (
     build_resume_detail,
     serialize_analysis_result,
 )
-from app.services.auth_service import verify_ownership
 
 
-def _resolve_scope(db: Session, current_user: Optional[User]) -> tuple[UUID, bool]:
-    if current_user is not None:
-        return current_user.id, False
-    return get_or_create_default_user(db).id, True
-
-
-def list_analysis_history(
-    db: Session,
-    limit: int = 50,
-    offset: int = 0,
-    current_user: Optional[User] = None,
-) -> List[AnalysisHistoryItem]:
-    owner_id, include_unowned = _resolve_scope(db, current_user)
-    rows = list_analyses_with_relations(
-        db, owner_id=owner_id, include_unowned=include_unowned, limit=limit, offset=offset
-    )
+def list_analysis_history(db: Session, *, user_id: UUID, limit: int = 50, offset: int = 0) -> List[AnalysisHistoryItem]:
+    rows = list_analyses_with_relations(db, user_id=user_id, limit=limit, offset=offset)
     items: List[AnalysisHistoryItem] = []
     for row in rows:
         exp_status = (row.experience_comparison or {}).get("status", "unknown")
@@ -74,33 +55,26 @@ def list_analysis_history(
     return items
 
 
-def get_analysis_detail(
-    db: Session, analysis_id: UUID, current_user: Optional[User] = None
-) -> AnalysisResultResponse:
-    record = get_analysis_with_relations(db, analysis_id)
+def get_analysis_detail(db: Session, analysis_id: UUID, *, user_id: UUID) -> AnalysisResultResponse:
+    record = get_analysis_with_relations(db, analysis_id, user_id=user_id)
     if record is None:
         raise LookupError("Analysis report not found.")
-    verify_ownership(record.user_id, current_user, db)
     return serialize_analysis_result(record)
 
 
-def delete_analysis(db: Session, analysis_id: UUID, current_user: Optional[User] = None) -> None:
+def delete_analysis(db: Session, analysis_id: UUID, *, user_id: UUID) -> None:
     record = db.get(AnalysisResult, analysis_id)
-    if record is None:
+    if record is None or record.user_id != user_id:
         raise LookupError("Analysis report not found.")
-    verify_ownership(record.user_id, current_user, db)
     db.delete(record)
     db.commit()
 
 
-def compare_analyses(
-    db: Session, analysis_ids: List[UUID], current_user: Optional[User] = None
-) -> AnalysisCompareResponse:
+def compare_analyses(db: Session, analysis_ids: List[UUID], *, user_id: UUID) -> AnalysisCompareResponse:
     ordered: List[AnalysisResultResponse] = []
     for aid in analysis_ids:
-        rec = get_analysis_with_relations(db, aid)
+        rec = get_analysis_with_relations(db, aid, user_id=user_id)
         if rec is not None:
-            verify_ownership(rec.user_id, current_user, db)
             ordered.append(serialize_analysis_result(rec))
 
     if len(ordered) < 2:
@@ -166,76 +140,44 @@ def compare_analyses(
     )
 
 
-def list_resumes(
-    db: Session, limit: int = 50, current_user: Optional[User] = None
-) -> List[ResumeDetail]:
-    owner_id, include_unowned = _resolve_scope(db, current_user)
+def list_resumes(db: Session, *, user_id: UUID, limit: int = 50) -> List[ResumeDetail]:
     stmt = (
         select(Resume)
         .options(joinedload(Resume.sections))
+        .where(Resume.user_id == user_id)
         .order_by(Resume.created_at.desc())
+        .limit(limit)
     )
-    if include_unowned:
-        stmt = stmt.where(or_(Resume.user_id == owner_id, Resume.user_id.is_(None)))
-    else:
-        stmt = stmt.where(Resume.user_id == owner_id)
-    rows = db.execute(stmt.limit(limit)).unique().scalars().all()
+    rows = db.execute(stmt).unique().scalars().all()
     return [build_resume_detail(r) for r in rows]
 
 
-def get_resume_detail(
-    db: Session, resume_id: UUID, current_user: Optional[User] = None
-) -> ResumeDetail:
+def get_resume_detail(db: Session, resume_id: UUID, *, user_id: UUID) -> ResumeDetail:
     stmt = (
         select(Resume)
         .options(joinedload(Resume.sections))
-        .where(Resume.id == resume_id)
+        .where(Resume.id == resume_id, Resume.user_id == user_id)
     )
     record = db.execute(stmt).unique().scalar_one_or_none()
     if record is None:
         raise LookupError("Resume not found.")
-    verify_ownership(record.user_id, current_user, db)
     return build_resume_detail(record)
 
 
-def delete_resume(db: Session, resume_id: UUID, current_user: Optional[User] = None) -> None:
+def delete_resume(db: Session, resume_id: UUID, *, user_id: UUID) -> None:
     record = db.get(Resume, resume_id)
-    if record is None:
+    if record is None or record.user_id != user_id:
         raise LookupError("Resume not found.")
-    verify_ownership(record.user_id, current_user, db)
     db.delete(record)
     db.commit()
 
 
-def list_job_descriptions(
-    db: Session, limit: int = 50, current_user: Optional[User] = None
-) -> List[JobDescriptionDetail]:
-    owner_id, include_unowned = _resolve_scope(db, current_user)
-    stmt = select(JobDescription).order_by(JobDescription.created_at.desc())
-    if include_unowned:
-        stmt = stmt.where(or_(JobDescription.user_id == owner_id, JobDescription.user_id.is_(None)))
-    else:
-        stmt = stmt.where(JobDescription.user_id == owner_id)
-    rows = db.execute(stmt.limit(limit)).scalars().all()
+def list_job_descriptions(db: Session, *, user_id: UUID, limit: int = 50) -> List[JobDescriptionDetail]:
+    stmt = (
+        select(JobDescription)
+        .where(JobDescription.user_id == user_id)
+        .order_by(JobDescription.created_at.desc())
+        .limit(limit)
+    )
+    rows = db.execute(stmt).scalars().all()
     return [build_jd_detail(jd) for jd in rows]
-
-
-def get_job_description_detail(
-    db: Session, jd_id: UUID, current_user: Optional[User] = None
-) -> JobDescriptionDetail:
-    record = db.get(JobDescription, jd_id)
-    if record is None:
-        raise LookupError("Job description not found.")
-    verify_ownership(record.user_id, current_user, db)
-    return build_jd_detail(record)
-
-
-def delete_job_description(
-    db: Session, jd_id: UUID, current_user: Optional[User] = None
-) -> None:
-    record = db.get(JobDescription, jd_id)
-    if record is None:
-        raise LookupError("Job description not found.")
-    verify_ownership(record.user_id, current_user, db)
-    db.delete(record)
-    db.commit()

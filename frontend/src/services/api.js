@@ -1,31 +1,4 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
-const TOKEN_STORAGE_KEY = "careerfit_auth_token";
-
-export function getStoredToken() {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-export function setStoredToken(token) {
-  try {
-    if (token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function authHeaders(extra = {}) {
-  const token = getStoredToken();
-  if (!token) return extra;
-  return { ...extra, Authorization: `Bearer ${token}` };
-}
 
 async function handleResponse(response) {
   if (response.status === 204) {
@@ -37,58 +10,85 @@ async function handleResponse(response) {
     : await response.text();
 
   if (!response.ok) {
-    if (response.status === 401) {
-      setStoredToken("");
+    let message = `Request failed with status ${response.status}`;
+    if (data && typeof data === "object") {
+      if (Array.isArray(data.detail)) {
+        message = data.detail.map((err) => err.msg || String(err)).join(" ");
+      } else if (data.detail) {
+        message = data.detail;
+      }
+    } else if (typeof data === "string" && data) {
+      message = data;
     }
-    const message =
-      (data && typeof data === "object" && data.detail) ||
-      (typeof data === "string" && data) ||
-      `Request failed with status ${response.status}`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = response.status;
+    throw err;
   }
   return data;
 }
 
-export async function checkHealth() {
-  const res = await fetch(`${API_BASE}/health`);
+function apiFetch(url, options = {}) {
+  return fetch(`${API_BASE}${url}`, {
+    credentials: "include",
+    ...options,
+  });
+}
+
+// ---------- Authentication Endpoints ----------
+
+export async function registerUser(payload) {
+  const res = await apiFetch("/api/v1/auth/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
   return handleResponse(res);
 }
 
-export async function registerUser({ name, email, password }) {
-  const res = await fetch(`${API_BASE}/api/v1/auth/register`, {
+export async function loginUser(payload) {
+  const res = await apiFetch("/api/v1/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, email, password }),
+    body: JSON.stringify(payload),
   });
-  const data = await handleResponse(res);
-  if (data?.access_token) {
-    setStoredToken(data.access_token);
-  }
-  return data;
+  return handleResponse(res);
 }
 
-export async function loginUser({ email, password }) {
-  const res = await fetch(`${API_BASE}/api/v1/auth/login`, {
+export async function logoutUser() {
+  const res = await apiFetch("/api/v1/auth/logout", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
   });
-  const data = await handleResponse(res);
-  if (data?.access_token) {
-    setStoredToken(data.access_token);
-  }
-  return data;
+  return handleResponse(res);
 }
 
 export async function fetchCurrentUser() {
-  const res = await fetch(`${API_BASE}/api/v1/auth/me`, {
-    headers: authHeaders(),
+  const res = await apiFetch("/api/v1/auth/me");
+  return handleResponse(res);
+}
+
+export async function requestPasswordReset(email) {
+  const res = await apiFetch("/api/v1/auth/forgot-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
   });
   return handleResponse(res);
 }
 
-export function logoutUser() {
-  setStoredToken("");
+export async function confirmPasswordReset(payload) {
+  const res = await apiFetch("/api/v1/auth/reset-password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+// ---------- CareerFit AI Matching Endpoints ----------
+
+export async function checkHealth() {
+  const res = await apiFetch("/health");
+  return handleResponse(res);
 }
 
 export async function analyzeResume({
@@ -107,10 +107,11 @@ export async function analyzeResume({
   if (resumeId) {
     formData.append("resume_id", resumeId);
   }
+  if (jobDescription && jobDescription.trim()) {
+    formData.append("job_description", jobDescription.trim());
+  }
   if (jobDescriptionId) {
     formData.append("job_description_id", jobDescriptionId);
-  } else if (jobDescription) {
-    formData.append("job_description", jobDescription);
   }
   if (jobTitle && jobTitle.trim()) {
     formData.append("job_title", jobTitle.trim());
@@ -122,25 +123,20 @@ export async function analyzeResume({
     formData.append("weights", JSON.stringify(weights));
   }
 
-  const res = await fetch(`${API_BASE}/api/v1/analyze`, {
+  const res = await apiFetch("/api/v1/analyze", {
     method: "POST",
-    headers: authHeaders(),
     body: formData,
   });
   return handleResponse(res);
 }
 
 export async function fetchAnalysisHistory() {
-  const res = await fetch(`${API_BASE}/api/v1/analyses`, {
-    headers: authHeaders(),
-  });
+  const res = await apiFetch("/api/v1/analyses");
   return handleResponse(res);
 }
 
 export async function fetchAnalysisById(analysisId) {
-  const res = await fetch(`${API_BASE}/api/v1/analyses/${analysisId}`, {
-    headers: authHeaders(),
-  });
+  const res = await apiFetch(`/api/v1/analyses/${analysisId}`);
   return handleResponse(res);
 }
 
@@ -149,66 +145,46 @@ export function getAnalysisPdfUrl(analysisId) {
 }
 
 export async function deleteAnalysisById(analysisId) {
-  const res = await fetch(`${API_BASE}/api/v1/analyses/${analysisId}`, {
+  const res = await apiFetch(`/api/v1/analyses/${analysisId}`, {
     method: "DELETE",
-    headers: authHeaders(),
   });
   return handleResponse(res);
 }
 
 export async function compareAnalyses(analysisIds) {
-  const res = await fetch(`${API_BASE}/api/v1/analyses/compare`, {
+  const res = await apiFetch("/api/v1/analyses/compare", {
     method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json" }),
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ analysis_ids: analysisIds }),
   });
   return handleResponse(res);
 }
 
 export async function fetchResumes() {
-  const res = await fetch(`${API_BASE}/api/v1/resumes`, {
-    headers: authHeaders(),
-  });
-  return handleResponse(res);
-}
-
-export async function deleteResumeById(resumeId) {
-  const res = await fetch(`${API_BASE}/api/v1/resumes/${resumeId}`, {
-    method: "DELETE",
-    headers: authHeaders(),
-  });
+  const res = await apiFetch("/api/v1/resumes");
   return handleResponse(res);
 }
 
 export async function fetchJobDescriptions() {
-  const res = await fetch(`${API_BASE}/api/v1/job-descriptions`, {
-    headers: authHeaders(),
-  });
+  const res = await apiFetch("/api/v1/job-descriptions");
   return handleResponse(res);
 }
 
-export async function createJobDescription({ rawText, jobTitle, companyName }) {
-  const res = await fetch(`${API_BASE}/api/v1/job-descriptions`, {
-    method: "POST",
-    headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({
-      raw_text: rawText,
-      job_title: jobTitle || null,
-      company_name: companyName || null,
-    }),
+export async function deleteResumeById(resumeId) {
+  const res = await apiFetch(`/api/v1/resumes/${resumeId}`, {
+    method: "DELETE",
   });
   return handleResponse(res);
 }
 
 export async function deleteJobDescriptionById(jdId) {
-  const res = await fetch(`${API_BASE}/api/v1/job-descriptions/${jdId}`, {
+  const res = await apiFetch(`/api/v1/job-descriptions/${jdId}`, {
     method: "DELETE",
-    headers: authHeaders(),
   });
   return handleResponse(res);
 }
 
 export async function fetchMlEvaluation() {
-  const res = await fetch(`${API_BASE}/api/v1/ml/evaluation`);
+  const res = await apiFetch("/api/v1/ml/evaluation");
   return handleResponse(res);
 }

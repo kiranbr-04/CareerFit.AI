@@ -13,11 +13,12 @@ import {
 } from "lucide-react";
 import { compareAnalyses, getAnalysisPdfUrl } from "../services/api";
 import { useAnalysis } from "../context/AnalysisContext";
+import { useAuth } from "../hooks/useAuth";
 
 export default function AnalysisHistoryPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const {
-    user,
     history,
     resumes,
     jobDescriptions,
@@ -37,7 +38,7 @@ export default function AnalysisHistoryPage() {
 
   useEffect(() => {
     refreshHistory().catch((err) => {
-      setError(err.message || "Unable to load saved PostgreSQL history.");
+      setError(err.message || "Unable to load your saved history.");
     });
   }, [refreshHistory, user]);
 
@@ -110,7 +111,7 @@ export default function AnalysisHistoryPage() {
         <div>
           <h1 className="page-title">Analysis History &amp; Saved Records</h1>
           <p className="page-subtitle">
-            Review saved matching reports, uploaded resumes, and job descriptions stored in PostgreSQL,
+            Review your saved matching reports, uploaded resumes, and job descriptions,
             or compare multiple analyses side-by-side.
           </p>
         </div>
@@ -121,7 +122,7 @@ export default function AnalysisHistoryPage() {
             disabled={selectedIds.length < 2 || comparing}
             onClick={handleCompare}
           >
-            {comparing ? <Loader2 size={16} /> : <Columns3 size={16} />}
+            {comparing ? <Loader2 size={16} className="animate-spin" /> : <Columns3 size={16} />}
             <span>Compare Selected ({selectedIds.length})</span>
           </button>
           <Link to="/analyze" className="btn btn-primary">
@@ -259,7 +260,7 @@ export default function AnalysisHistoryPage() {
         <h2 className="section-title">Saved Matching Reports ({history.length})</h2>
         {historyLoading ? (
           <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#475569" }}>
-            <Loader2 size={16} />
+            <Loader2 size={16} className="animate-spin text-blue-600" />
             <span>Loading saved reports...</span>
           </div>
         ) : history.length === 0 ? (
@@ -360,7 +361,7 @@ export default function AnalysisHistoryPage() {
         </h2>
         {historyLoading ? (
           <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#475569" }}>
-            <Loader2 size={16} />
+            <Loader2 size={16} className="animate-spin text-blue-600" />
             <span>Loading resumes...</span>
           </div>
         ) : resumes.length === 0 ? (
@@ -468,7 +469,7 @@ export default function AnalysisHistoryPage() {
         </h2>
         {historyLoading ? (
           <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#475569" }}>
-            <Loader2 size={16} />
+            <Loader2 size={16} className="animate-spin text-blue-600" />
             <span>Loading job descriptions...</span>
           </div>
         ) : jobDescriptions.length === 0 ? (

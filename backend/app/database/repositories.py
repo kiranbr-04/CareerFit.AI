@@ -1,11 +1,11 @@
-"""Repository helpers for persisting and querying normalized CareerFit AI records."""
+"""Repository helpers for persisting and querying user-scoped CareerFit AI records."""
 
 from __future__ import annotations
 
 from typing import List, Optional
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.database.models import (
@@ -16,37 +16,28 @@ from app.database.models import (
     RequirementMatch,
     Resume,
     ResumeSection,
-    User,
 )
-
-
-def get_or_create_default_user(db: Session) -> User:
-    stmt = select(User).where(User.email.is_(None)).limit(1)
-    user = db.execute(stmt).scalar_one_or_none()
-    if user is None:
-        user = User(display_name="Personal Job Seeker")
-        db.add(user)
-        db.flush()
-    return user
 
 
 def create_resume_record(
     db: Session,
     *,
     parsed_resume: dict,
-    user_id: Optional[UUID] = None,
+    user_id: UUID,
     version_label: str = "v1",
 ) -> Resume:
-    owner_id = user_id or get_or_create_default_user(db).id
     existing_count = (
         db.query(Resume)
-        .filter(Resume.file_name == parsed_resume["file_name"], Resume.user_id == owner_id)
+        .filter(
+            Resume.user_id == user_id,
+            Resume.file_name == parsed_resume["file_name"],
+        )
         .count()
     )
     computed_version = version_label if existing_count == 0 else f"v{existing_count + 1}"
 
     resume = Resume(
-        user_id=owner_id,
+        user_id=user_id,
         file_name=parsed_resume["file_name"],
         file_type=parsed_resume["file_type"],
         file_size_bytes=parsed_resume["file_size_bytes"],
@@ -81,18 +72,10 @@ def create_resume_record(
     return resume
 
 
-def create_jd_record(
-    db: Session,
-    *,
-    parsed_jd: dict,
-    user_id: Optional[UUID] = None,
-    company_name: Optional[str] = None,
-) -> JobDescription:
-    owner_id = user_id or get_or_create_default_user(db).id
+def create_jd_record(db: Session, *, parsed_jd: dict, user_id: UUID) -> JobDescription:
     jd = JobDescription(
-        user_id=owner_id,
+        user_id=user_id,
         title=parsed_jd["title"],
-        company_name=company_name.strip()[:255] if company_name and company_name.strip() else None,
         raw_text=parsed_jd["raw_text"],
         structured_data=parsed_jd["structured_data"],
     )
@@ -115,7 +98,11 @@ def create_jd_record(
     return jd
 
 
-def get_analysis_with_relations(db: Session, analysis_id: UUID) -> Optional[AnalysisResult]:
+def get_analysis_with_relations(
+    db: Session,
+    analysis_id: UUID,
+    user_id: Optional[UUID] = None,
+) -> Optional[AnalysisResult]:
     stmt = (
         select(AnalysisResult)
         .options(
@@ -125,14 +112,15 @@ def get_analysis_with_relations(db: Session, analysis_id: UUID) -> Optional[Anal
         )
         .where(AnalysisResult.id == analysis_id)
     )
+    if user_id is not None:
+        stmt = stmt.where(AnalysisResult.user_id == user_id)
     return db.execute(stmt).unique().scalar_one_or_none()
 
 
 def list_analyses_with_relations(
     db: Session,
     *,
-    owner_id: Optional[UUID] = None,
-    include_unowned: bool = False,
+    user_id: UUID,
     limit: int = 50,
     offset: int = 0,
 ) -> List[AnalysisResult]:
@@ -142,14 +130,11 @@ def list_analyses_with_relations(
             joinedload(AnalysisResult.resume),
             joinedload(AnalysisResult.job_description),
         )
+        .where(AnalysisResult.user_id == user_id)
         .order_by(AnalysisResult.created_at.desc())
+        .limit(limit)
+        .offset(offset)
     )
-    if owner_id is not None:
-        if include_unowned:
-            stmt = stmt.where(or_(AnalysisResult.user_id == owner_id, AnalysisResult.user_id.is_(None)))
-        else:
-            stmt = stmt.where(AnalysisResult.user_id == owner_id)
-    stmt = stmt.limit(limit).offset(offset)
     return list(db.execute(stmt).unique().scalars().all())
 
 
