@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +22,7 @@ from app.database.connection import (
     seed_taxonomy_if_migrated,
 )
 from app.matching.semantic_matcher import is_embedding_model_ready
-from app.ml.classifier import is_ml_model_ready
+from app.ml.classifier import has_ml_artifacts, is_ml_model_ready
 from app.routes import analysis, auth, history, job_description, resume
 from app.schemas.schemas import HealthResponse
 from app.services.text_preprocessor import get_spacy_nlp
@@ -67,7 +73,7 @@ async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSON
     )
 
 
-@app.get("/", tags=["System"])
+@app.api_route("/", methods=["GET", "HEAD"], tags=["System"])
 def root() -> dict:
     return {
         "service": settings.app_name,
@@ -80,6 +86,15 @@ def root() -> dict:
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health_check() -> HealthResponse:
     db_ok = check_db_health()
+    if settings.low_memory_mode:
+        return HealthResponse(
+            status="ok" if db_ok else "degraded",
+            database_connected=db_ok,
+            spacy_model_loaded=False,
+            embedding_model_loaded=False,
+            ml_model_loaded=has_ml_artifacts(),
+            llm_configured=bool(settings.llm_api_key.strip()),
+        )
     _, spacy_loaded = get_spacy_nlp(settings.spacy_model)
     emb_loaded = is_embedding_model_ready()
     ml_loaded = is_ml_model_ready()

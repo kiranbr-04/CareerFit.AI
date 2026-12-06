@@ -7,12 +7,7 @@ import logging
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-import joblib
 import numpy as np
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.frozen import FrozenEstimator
-from sklearn.model_selection import GroupShuffleSplit
-from xgboost import XGBClassifier
 
 from app.ml.evaluation import compute_classification_metrics
 
@@ -256,6 +251,12 @@ def train_and_evaluate_model(save_artifacts: bool = True) -> dict:
     (preventing leakage across examples from the same resume/JD), calibrate probabilities on the
     validation split, and evaluate genuine metrics on the held-out test split.
     """
+    import joblib
+    from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.frozen import FrozenEstimator
+    from sklearn.model_selection import GroupShuffleSplit
+    from xgboost import XGBClassifier
+
     X, y, groups = build_labelled_dataset()
 
     # 1. Hold out 25% of groups as strictly unseen test set

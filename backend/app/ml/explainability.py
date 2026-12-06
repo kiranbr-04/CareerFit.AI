@@ -7,7 +7,6 @@ from functools import lru_cache
 from typing import Dict, List
 
 import numpy as np
-import shap
 
 from app.ml.classifier import get_classifier_bundle
 from app.ml.training import FEATURE_LABELS, FEATURE_NAMES
@@ -17,6 +16,8 @@ logger = logging.getLogger(__name__)
 
 @lru_cache(maxsize=1)
 def _get_tree_explainer():
+    import shap
+
     bundle = get_classifier_bundle()
     base_model = bundle["base_model"]
     return shap.TreeExplainer(base_model)

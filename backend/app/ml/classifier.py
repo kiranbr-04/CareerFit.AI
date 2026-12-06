@@ -6,7 +6,6 @@ import json
 from functools import lru_cache
 from typing import Dict
 
-import joblib
 import numpy as np
 
 from app.ml.training import (
@@ -18,9 +17,15 @@ from app.ml.training import (
 )
 
 
+def has_ml_artifacts() -> bool:
+    return MODEL_PATH.exists() and METRICS_PATH.exists()
+
+
 @lru_cache(maxsize=1)
 def get_classifier_bundle() -> dict:
     """Load persisted XGBoost + calibrated model bundle, training once if artifacts are missing or outdated."""
+    import joblib
+
     if MODEL_PATH.exists() and METRICS_PATH.exists():
         bundle = joblib.load(MODEL_PATH)
         if bundle.get("class_names") == CLASS_NAMES:
