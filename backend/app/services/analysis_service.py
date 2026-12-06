@@ -52,6 +52,18 @@ from app.services.resume_parser import parse_resume_file
 logger = logging.getLogger(__name__)
 
 
+def _log_rss(stage: str) -> None:
+    """Log Linux process VmRSS when available to pinpoint memory spikes."""
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    logger.info("RSS[%s]: %s", stage, line.split(":", 1)[1].strip())
+                    return
+    except OSError:
+        pass
+
+
 def build_resume_detail(resume: Resume) -> ResumeDetail:
     sections_out = [
         ResumeSectionDetail(
@@ -249,6 +261,7 @@ async def create_and_run_analysis(
     run hybrid matching + XGBoost + SHAP + weighted scoring + structured explanation, and persist to PostgreSQL.
     """
     settings = get_settings()
+    _log_rss(f"start low_mem={settings.low_memory_mode}")
 
     if resume_id is not None:
         resume_record = db.get(Resume, resume_id)
@@ -272,9 +285,11 @@ async def create_and_run_analysis(
         parsed_jd = parse_job_description(job_description_text, job_title)
         jd_record = create_jd_record(db, parsed_jd=parsed_jd, user_id=user_id)
 
+    _log_rss("after_inputs")
     hybrid_result = run_hybrid_matching(parsed_resume, parsed_jd)
     kw_res = hybrid_result["keyword_result"]
     req_matches: list[RequirementMatchDetail] = hybrid_result["requirement_matches"]
+    _log_rss("after_matching")
 
     if settings.low_memory_mode:
         import gc
@@ -388,7 +403,9 @@ async def create_and_run_analysis(
             )
 
     db.commit()
+    _log_rss("after_commit")
     reloaded = get_analysis_with_relations(db, analysis_record.id, user_id=user_id)
     assert reloaded is not None
+    _log_rss("after_reload")
     logger.info("Saved analysis %s for user %s (overall=%.2f%%).", reloaded.id, user_id, float(reloaded.overall_score))
     return serialize_analysis_result(reloaded)

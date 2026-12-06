@@ -6,7 +6,7 @@ from typing import List, Optional
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models.models import (
     AnalysisResult,
@@ -106,9 +106,9 @@ def get_analysis_with_relations(
     stmt = (
         select(AnalysisResult)
         .options(
-            joinedload(AnalysisResult.resume).joinedload(Resume.sections),
-            joinedload(AnalysisResult.job_description).joinedload(JobDescription.requirements),
-            joinedload(AnalysisResult.requirement_matches).joinedload(RequirementMatch.evidence_records),
+            joinedload(AnalysisResult.resume).selectinload(Resume.sections),
+            joinedload(AnalysisResult.job_description).selectinload(JobDescription.requirements),
+            selectinload(AnalysisResult.requirement_matches).selectinload(RequirementMatch.evidence_records),
         )
         .where(AnalysisResult.id == analysis_id)
     )
