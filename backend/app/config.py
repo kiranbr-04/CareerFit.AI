@@ -115,6 +115,7 @@ class Settings(BaseSettings):
     spacy_model: str = "en_core_web_sm"
     embedding_model: str = "all-MiniLM-L6-v2"
     allow_model_download: bool = True
+    low_memory_mode: bool = False
 
     # Configurable Hybrid Scoring Weights (normalized automatically across 5 categories)
     weight_technical_skills: float = 0.35

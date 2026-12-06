@@ -45,6 +45,10 @@ INJECTION_PATTERNS = (
 @lru_cache(maxsize=1)
 def get_spacy_nlp(model_name: str = "en_core_web_sm"):
     """Load spaCy NLP pipeline, falling back to blank English pipeline if model is unavailable."""
+    from app.config import get_settings
+
+    if get_settings().low_memory_mode:
+        return None, False
     try:
         import spacy
 

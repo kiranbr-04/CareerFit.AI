@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 @lru_cache(maxsize=1)
 def _load_sentence_transformer(model_name: str, allow_download: bool):
     """Load SentenceTransformer from local HuggingFace cache first, then download if allowed."""
+    if get_settings().low_memory_mode:
+        return None, False
     try:
         from sentence_transformers import SentenceTransformer
 

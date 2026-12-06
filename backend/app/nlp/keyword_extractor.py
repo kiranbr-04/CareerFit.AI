@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 @lru_cache(maxsize=1)
 def _get_keybert_model(embedding_model_name: str, allow_download: bool):
     """Initialize KeyBERT backed by the local SentenceTransformer model when available."""
+    if get_settings().low_memory_mode:
+        return None, False
     try:
         from keybert import KeyBERT
         from sentence_transformers import SentenceTransformer
