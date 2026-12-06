@@ -8,6 +8,7 @@ from typing import Dict, List
 
 import numpy as np
 
+from app.config import get_settings
 from app.ml.classifier import get_classifier_bundle
 from app.ml.training import FEATURE_LABELS, FEATURE_NAMES
 
@@ -23,6 +24,21 @@ def _get_tree_explainer():
     return shap.TreeExplainer(base_model)
 
 
+def _compute_native_xgb_shap(feature_vector: np.ndarray, predicted_class_idx: int) -> np.ndarray:
+    """Compute exact TreeSHAP values via XGBoost pred_contribs without importing shap/pandas."""
+    import xgboost as xgb
+
+    bundle = get_classifier_bundle()
+    booster = bundle["base_model"].get_booster()
+    contribs = booster.predict(xgb.DMatrix(feature_vector), pred_contribs=True)
+    arr = np.asarray(contribs)
+    if arr.ndim == 3:
+        return arr[0, predicted_class_idx, : len(FEATURE_NAMES)]
+    if arr.ndim == 2:
+        return arr[0, : len(FEATURE_NAMES)]
+    return arr.flatten()[: len(FEATURE_NAMES)]
+
+
 def explain_requirement_prediction(
     feature_vector: np.ndarray,
     features_dict: Dict[str, float],
@@ -33,20 +49,23 @@ def explain_requirement_prediction(
     Compute SHAP feature contributions for the predicted match class using TreeExplainer.
     """
     try:
-        explainer = _get_tree_explainer()
-        shap_vals = explainer.shap_values(feature_vector)
-
-        # Handle both list-of-arrays (per class) and 3D ndarray (samples, features, classes)
-        if isinstance(shap_vals, list):
-            class_shap = np.asarray(shap_vals[predicted_class_idx])[0]
+        if get_settings().low_memory_mode:
+            class_shap = _compute_native_xgb_shap(feature_vector, predicted_class_idx)
         else:
-            arr = np.asarray(shap_vals)
-            if arr.ndim == 3:
-                class_shap = arr[0, :, predicted_class_idx]
-            elif arr.ndim == 2:
-                class_shap = arr[0, :]
+            explainer = _get_tree_explainer()
+            shap_vals = explainer.shap_values(feature_vector)
+
+            # Handle both list-of-arrays (per class) and 3D ndarray (samples, features, classes)
+            if isinstance(shap_vals, list):
+                class_shap = np.asarray(shap_vals[predicted_class_idx])[0]
             else:
-                class_shap = arr.flatten()
+                arr = np.asarray(shap_vals)
+                if arr.ndim == 3:
+                    class_shap = arr[0, :, predicted_class_idx]
+                elif arr.ndim == 2:
+                    class_shap = arr[0, :]
+                else:
+                    class_shap = arr.flatten()
 
         items: List[dict] = []
         for idx, fname in enumerate(FEATURE_NAMES):

@@ -131,6 +131,10 @@ def extract_pdf_with_layout(file_bytes: bytes) -> dict:
         }
     finally:
         doc.close()
+        try:
+            fitz.TOOLS.store_shrink(100)
+        except Exception:
+            pass
 
 
 def generate_analysis_pdf_report(analysis_dict: dict) -> bytes:

@@ -5,12 +5,6 @@ from __future__ import annotations
 from typing import Dict, List
 
 import numpy as np
-from sklearn.metrics import (
-    accuracy_score,
-    classification_report,
-    confusion_matrix,
-    precision_recall_fscore_support,
-)
 
 
 def compute_classification_metrics(
@@ -26,6 +20,12 @@ def compute_classification_metrics(
     - Confusion matrix
     - Multiclass Brier score for probability calibration quality
     """
+    from sklearn.metrics import (
+        accuracy_score,
+        classification_report,
+        confusion_matrix,
+        precision_recall_fscore_support,
+    )
     labels = list(range(len(class_names)))
     acc = float(accuracy_score(y_true, y_pred))
     macro_p, macro_r, macro_f1, _ = precision_recall_fscore_support(

@@ -276,6 +276,11 @@ async def create_and_run_analysis(
     kw_res = hybrid_result["keyword_result"]
     req_matches: list[RequirementMatchDetail] = hybrid_result["requirement_matches"]
 
+    if settings.low_memory_mode:
+        import gc
+
+        gc.collect()
+
     scoring_result = compute_hybrid_score(
         parsed_resume=parsed_resume,
         parsed_jd=parsed_jd,
