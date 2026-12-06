@@ -8,7 +8,10 @@ from typing import Dict
 
 import numpy as np
 
+from app.config import get_settings
 from app.ml.training import (
+    BOOSTER_PATH,
+    CALIBRATOR_PATH,
     CLASS_NAMES,
     FEATURE_NAMES,
     METRICS_PATH,
@@ -18,12 +21,26 @@ from app.ml.training import (
 
 
 def has_ml_artifacts() -> bool:
-    return MODEL_PATH.exists() and METRICS_PATH.exists()
+    return (MODEL_PATH.exists() or BOOSTER_PATH.exists()) and METRICS_PATH.exists()
 
 
 @lru_cache(maxsize=1)
 def get_classifier_bundle() -> dict:
     """Load persisted XGBoost + calibrated model bundle, training once if artifacts are missing or outdated."""
+    if get_settings().low_memory_mode and BOOSTER_PATH.exists() and CALIBRATOR_PATH.exists() and METRICS_PATH.exists():
+        from app.ml.lightweight_xgb import load_json_booster
+
+        json_booster = load_json_booster(BOOSTER_PATH)
+        cal_data = json.loads(CALIBRATOR_PATH.read_text(encoding="utf-8"))
+        metrics = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+        return {
+            "json_booster": json_booster,
+            "sigmoid_ab": cal_data["sigmoid_ab"],
+            "class_names": CLASS_NAMES,
+            "feature_names": FEATURE_NAMES,
+            "metrics": metrics,
+        }
+
     import joblib
 
     if MODEL_PATH.exists() and METRICS_PATH.exists():
@@ -45,12 +62,14 @@ def get_classifier_bundle() -> dict:
 def is_ml_model_ready() -> bool:
     try:
         bundle = get_classifier_bundle()
-        return bundle.get("calibrated_model") is not None
+        return (bundle.get("calibrated_model") is not None) or (bundle.get("json_booster") is not None)
     except Exception:
         return False
 
 
 def get_evaluation_metrics() -> dict:
+    if get_settings().low_memory_mode and METRICS_PATH.exists():
+        return json.loads(METRICS_PATH.read_text(encoding="utf-8"))
     bundle = get_classifier_bundle()
     return dict(bundle.get("metrics", {}))
 
@@ -66,11 +85,24 @@ def classify_requirement_features(features: Dict[str, float]) -> dict:
     and return calibrated probability confidence when calibration Brier score is healthy.
     """
     bundle = get_classifier_bundle()
-    cal_model = bundle["calibrated_model"]
     metrics = bundle["metrics"]
 
     X_row = build_feature_vector(features)
-    probs = cal_model.predict_proba(X_row)[0]
+    if bundle.get("json_booster") is not None:
+        from app.ml.lightweight_xgb import predict_raw_probs
+
+        raw_probs = predict_raw_probs(bundle["json_booster"], X_row)
+        ab = bundle["sigmoid_ab"]
+        probs = np.array(
+            [1.0 / (1.0 + np.exp(a * float(raw_probs[i]) + b)) for i, (a, b) in enumerate(ab)],
+            dtype=np.float64,
+        )
+        total = float(probs.sum())
+        if total > 0:
+            probs = probs / total
+    else:
+        cal_model = bundle["calibrated_model"]
+        probs = cal_model.predict_proba(X_row)[0]
     pred_idx = int(np.argmax(probs))
     pred_label = CLASS_NAMES[pred_idx]
     confidence = round(float(probs[pred_idx]), 4)

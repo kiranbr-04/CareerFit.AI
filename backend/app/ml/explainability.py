@@ -25,10 +25,20 @@ def _get_tree_explainer():
 
 
 def _compute_native_xgb_shap(feature_vector: np.ndarray, predicted_class_idx: int) -> np.ndarray:
-    """Compute exact TreeSHAP values via XGBoost pred_contribs without importing shap/pandas."""
+    """Compute exact TreeSHAP values without importing shap/pandas/xgboost in low-memory mode."""
+    bundle = get_classifier_bundle()
+    if bundle.get("json_booster") is not None:
+        from app.ml.lightweight_xgb import compute_json_tree_shap
+
+        return compute_json_tree_shap(
+            bundle["json_booster"],
+            feature_vector,
+            predicted_class_idx,
+            len(FEATURE_NAMES),
+        )
+
     import xgboost as xgb
 
-    bundle = get_classifier_bundle()
     booster = bundle["base_model"].get_booster()
     contribs = booster.predict(xgb.DMatrix(feature_vector), pred_contribs=True)
     arr = np.asarray(contribs)

@@ -7,10 +7,9 @@ from functools import lru_cache
 from typing import List, Tuple
 
 import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 from app.config import get_settings
+from app.matching.lightweight_tfidf import compute_tfidf_cosine_matrix
 from app.schemas.schemas import MissingKeywordItem, SemanticMatchItem
 from app.nlp.skill_normalizer import are_non_equivalent_distinct, are_strictly_distinct_unrelated
 
@@ -71,6 +70,13 @@ def compute_sentence_similarity_matrix(jd_sentences: List[str], resume_sentences
         mat = np.matmul(jd_embs, res_embs.T)
         return np.clip(mat, 0.0, 1.0), True
 
+    if settings.low_memory_mode:
+        sim = compute_tfidf_cosine_matrix(jd_sentences, resume_sentences, analyzer="char_wb", ngram_range=(3, 5))
+        return np.clip(sim, 0.0, 1.0), False
+
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+
     vectorizer = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
     all_texts = jd_sentences + resume_sentences
     mat = vectorizer.fit_transform(all_texts)
@@ -91,6 +97,11 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def _fallback_similarity_matrix(queries: List[str], candidates: List[str]) -> np.ndarray:
+    if get_settings().low_memory_mode:
+        return compute_tfidf_cosine_matrix(queries, candidates, analyzer="char_wb", ngram_range=(3, 5))
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+
     vectorizer = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
     mat = vectorizer.fit_transform(queries + candidates)
     return cosine_similarity(mat[: len(queries)], mat[len(queries) :])
@@ -124,9 +135,22 @@ def compute_semantic_matching(
             combined = 0.65 * float(np.mean(best_per_jd)) + 0.35 * pooled_sim
             semantic_score = round(max(0.0, min(1.0, combined)) * 100.0, 2)
         else:
-            vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
-            mat = vec.fit_transform([resume_text[:12000], jd_text[:12000]])
-            sim = float(cosine_similarity(mat[0:1], mat[1:2])[0][0])
+            if settings.low_memory_mode:
+                sim = float(
+                    compute_tfidf_cosine_matrix(
+                        [resume_text[:12000]],
+                        [jd_text[:12000]],
+                        analyzer="char_wb",
+                        ngram_range=(3, 5),
+                    )[0, 0]
+                )
+            else:
+                from sklearn.feature_extraction.text import TfidfVectorizer
+                from sklearn.metrics.pairwise import cosine_similarity
+
+                vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
+                mat = vec.fit_transform([resume_text[:12000], jd_text[:12000]])
+                sim = float(cosine_similarity(mat[0:1], mat[1:2])[0][0])
             semantic_score = round(max(0.0, min(1.0, sim)) * 100.0, 2)
 
     semantic_matches: List[SemanticMatchItem] = []

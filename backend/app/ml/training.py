@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 
 ARTIFACT_DIR = Path(__file__).resolve().parent / "artifacts"
 MODEL_PATH = ARTIFACT_DIR / "xgb_requirement_matcher.joblib"
+BOOSTER_PATH = ARTIFACT_DIR / "xgb_base_booster.json"
+CALIBRATOR_PATH = ARTIFACT_DIR / "xgb_calibrator.json"
 METRICS_PATH = ARTIFACT_DIR / "evaluation_metrics.json"
 
 CLASS_NAMES: List[str] = [
@@ -327,6 +329,12 @@ def train_and_evaluate_model(save_artifacts: bool = True) -> dict:
             },
             MODEL_PATH,
         )
+        base_model.get_booster().save_model(BOOSTER_PATH)
+        cal_ab = [
+            (float(cal.a_), float(cal.b_))
+            for cal in calibrated_model.calibrated_classifiers_[0].calibrators
+        ]
+        CALIBRATOR_PATH.write_text(json.dumps({"sigmoid_ab": cal_ab}), encoding="utf-8")
         METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
         logger.info("Trained and saved XGBoost matcher (test macro F1=%.4f).", metrics["macro_f1"])
 

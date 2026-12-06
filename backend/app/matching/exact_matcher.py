@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from typing import Dict, List, Set
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
-
+from app.config import get_settings
+from app.matching.lightweight_tfidf import compute_tfidf_cosine_matrix
 from app.schemas.schemas import MatchedKeywordItem, MissingKeywordItem, SkillCategoryComparison
 from app.nlp.context_analyzer import classify_sentence_context
 from app.nlp.skill_extractor import find_evidence_sentence
@@ -27,7 +26,20 @@ def compute_tfidf_similarity(resume_text: str, jd_text: str) -> float:
     """Compute TF-IDF n-gram cosine similarity (0..100) between resume and job description."""
     if not resume_text.strip() or not jd_text.strip():
         return 0.0
+    if get_settings().low_memory_mode:
+        sim = compute_tfidf_cosine_matrix(
+            [resume_text],
+            [jd_text],
+            analyzer="word",
+            ngram_range=(1, 2),
+            sublinear_tf=True,
+            use_stopwords=True,
+        )
+        return round(float(sim[0, 0]) * 100.0, 2)
     try:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.metrics.pairwise import cosine_similarity
+
         vectorizer = TfidfVectorizer(
             stop_words="english",
             ngram_range=(1, 2),
