@@ -10,19 +10,14 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database.models import (
+from app.models.models import (
     AnalysisResult,
     EvidenceRecord,
     JobDescription,
     RequirementMatch,
     Resume,
 )
-from app.database.repositories import (
-    create_jd_record,
-    create_resume_record,
-    get_analysis_with_relations,
-)
-from app.database.schemas import (
+from app.schemas.schemas import (
     AnalysisResultResponse,
     EducationComparison,
     EvidenceItem,
@@ -41,6 +36,11 @@ from app.database.schemas import (
     ShapFeatureContribution,
     SkillCategoryComparison,
     UnmetRequirements,
+)
+from app.services.repositories import (
+    create_jd_record,
+    create_resume_record,
+    get_analysis_with_relations,
 )
 from app.llm.explanation_service import generate_structured_explanation
 from app.matching.hybrid_matcher import run_hybrid_matching

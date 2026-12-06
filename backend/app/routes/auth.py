@@ -10,14 +10,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.core.security import (
-    COOKIE_NAME,
-    decode_access_token,
-    extract_raw_jwt_from_request,
-    get_current_user,
-)
-from app.database import get_db
-from app.database.auth_schemas import (
+from app.database.connection import get_db
+from app.models.models import User
+from app.schemas.auth_schemas import (
     AuthResponse,
     ForgotPasswordRequest,
     LoginRequest,
@@ -25,7 +20,6 @@ from app.database.auth_schemas import (
     ResetPasswordRequest,
     UserPublic,
 )
-from app.database.models import User
 from app.services.auth_service import (
     authenticate_user,
     complete_password_reset,
@@ -33,6 +27,12 @@ from app.services.auth_service import (
     register_user,
     revoke_session_token,
     to_user_public,
+)
+from app.utils.security import (
+    COOKIE_NAME,
+    decode_access_token,
+    extract_raw_jwt_from_request,
+    get_current_user,
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
@@ -58,7 +58,7 @@ def login(
         key=COOKIE_NAME,
         value=access_token,
         httponly=True,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         secure=settings.cookie_secure,
         max_age=expires_seconds,
         path="/",

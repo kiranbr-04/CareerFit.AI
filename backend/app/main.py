@@ -10,11 +10,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import get_settings
-from app.database import check_db_health, seed_taxonomy_if_migrated
-from app.database.schemas import HealthResponse
+from app.database.connection import (
+    check_db_health,
+    get_database_health_status,
+    seed_taxonomy_if_migrated,
+)
 from app.matching.semantic_matcher import is_embedding_model_ready
 from app.ml.classifier import is_ml_model_ready
-from app.routers import analysis, auth, history, job_description, resume
+from app.routes import analysis, auth, history, job_description, resume
+from app.schemas.schemas import HealthResponse
 from app.services.text_preprocessor import get_spacy_nlp
 
 settings = get_settings()
@@ -63,6 +67,16 @@ async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSON
     )
 
 
+@app.get("/", tags=["System"])
+def root() -> dict:
+    return {
+        "service": settings.app_name,
+        "status": "ok",
+        "docs": "/docs",
+        "health": "/health",
+    }
+
+
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health_check() -> HealthResponse:
     db_ok = check_db_health()
@@ -77,6 +91,13 @@ def health_check() -> HealthResponse:
         ml_model_loaded=ml_loaded,
         llm_configured=bool(settings.llm_api_key.strip()),
     )
+
+
+@app.get("/health/database", tags=["System"])
+def database_health_check() -> JSONResponse:
+    result = get_database_health_status()
+    http_status = 200 if result.get("status") == "ok" else 503
+    return JSONResponse(status_code=http_status, content=result)
 
 
 app.include_router(auth.router)

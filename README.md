@@ -1,86 +1,115 @@
-# CareerFit AI – Advanced Resume & Job Description Matching Analyzer
+# CareerFit – Resume & Job Description Matching Platform
 
-An explainable NLP + Machine Learning application built exclusively for individual job seekers to compare their resumes (PDF / DOCX) against target job descriptions with evidence-grounded compatibility reports.
+CareerFit is a full-stack career readiness and explainable resume-to-job-description matching application built with **React**, **FastAPI**, **SQLAlchemy**, **Alembic**, and **PostgreSQL** (compatible with local PostgreSQL and **Neon PostgreSQL**).
 
-## Key Capabilities
+---
 
-- **Multi-Column PDF & DOCX Parsing (`PyMuPDF`, `python-docx`)**: Preserves original text, detects resume sections, handles multi-column PDF block layouts, tracks sentence/page evidence locations, and masks PII (`candidate_name`, `email`, `phone`).
-- **Job Description Intelligence**: Classifies mandatory vs. preferred requirements, responsibilities, qualifications, years of experience, and categorized technical skills.
-- **Hybrid Keyword & Taxonomy Normalization (`spaCy`, `KeyBERT`, PostgreSQL Taxonomy)**:
-  - Normalizes aliases and acronyms (`JS -> JavaScript`, `Postgre SQL -> PostgreSQL`, `Structured Query Language -> SQL`, context-aware `RESTful services -> REST API`).
-  - Strictly preserves distinct technologies (`Java != JavaScript`, `Flask != FastAPI`, `MySQL != PostgreSQL`, `Machine Learning != Deep Learning`).
-- **4-Component Hybrid Matching Engine**:
-  1. Phrase-aware exact & normalized keyword matching with frequency counts
-  2. Sentence-level Sentence Transformer (`all-MiniLM-L6-v2`) semantic similarity
-  3. 7-class context-based evidence analyzer (`Demonstrated professional experience`, `Demonstrated internship experience`, `Demonstrated project experience`, `Skills-section mention`, `Learning or interest`, `Negated mention`, `Unclear evidence`)
-  4. Sentence-level requirement-to-evidence mapping
-- **XGBoost Classifier & SHAP Explainability**:
-  - Trained on grouped, leakage-free train/validation/test splits with sigmoid probability calibration and genuine test-set evaluation metrics (`/api/v1/ml/evaluation`).
-  - Uses `shap.TreeExplainer` for per-requirement and global feature attributions.
-- **Structured LLM Integration & Scoring**:
-  - Optional Pydantic-validated JSON explanation service for ambiguous/uncertain matches with prompt-injection sanitization and deterministic fallback.
-  - Configurable 6-category weighted scoring engine with transparent methodology (explicitly not an official ATS score).
-- **Dashboard & Export (`React`, `Recharts`)**: Interactive category charts, SHAP feature contribution bars, expandable filtered evidence cards, resume version & multi-JD comparison, and downloadable PDF reports (`/api/v1/analyses/{id}/report.pdf`).
-
-## Project Architecture
+## Project Structure
 
 ```text
 CareerFit.AI/
+├── frontend/
+│   ├── public/
+│   │   └── favicon.svg
+│   ├── src/
+│   │   ├── components/           # 3D career canvas, charts, forms, navigation, footer
+│   │   ├── context/              # AuthContext and AnalysisContext providers
+│   │   ├── hooks/                # Custom React hooks
+│   │   ├── layouts/              # Public, Auth, and Dashboard page layouts
+│   │   ├── pages/                # Landing, Auth, Dashboard, Analyze, Results, History
+│   │   ├── services/             # Backend REST API client (api.js)
+│   │   └── styles/               # Global CSS and Tailwind layers
+│   ├── .env.example
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.js
+│
 ├── backend/
-│   ├── alembic/                  # Database migrations
+│   ├── alembic/                  # SQLAlchemy Alembic database migrations
 │   ├── app/
-│   │   ├── config.py
-│   │   ├── main.py
-│   │   ├── database/             # Engine, ORM models, Pydantic schemas, repositories
-│   │   ├── routers/              # resume.py, job_description.py, analysis.py, history.py
-│   │   ├── services/             # pdf_extractor, docx_extractor, text_preprocessor, parsers, analysis, history
-│   │   ├── nlp/                  # skill_normalizer, keyword_extractor (KeyBERT+spaCy), skill_extractor, requirement_classifier, context_analyzer
-│   │   ├── matching/             # exact_matcher, semantic_matcher, evidence_matcher, hybrid_matcher, scoring_engine
-│   │   ├── ml/                   # classifier, training, evaluation, explainability (XGBoost + SHAP)
-│   │   └── llm/                  # explanation_service, output_validator
+│   │   ├── __init__.py
+│   │   ├── config.py             # Environment settings, DATABASE_URL (Neon SSL), SECRET_KEY, CORS
+│   │   ├── main.py               # FastAPI initialization, CORS, health & root routes
+│   │   ├── database/
+│   │   │   ├── __init__.py
+│   │   │   └── connection.py     # SQLAlchemy engine, pool config, session dependency, health checks
+│   │   ├── models/               # SQLAlchemy ORM models
+│   │   ├── schemas/              # Pydantic request & response schemas
+│   │   ├── routes/               # API route modules (auth, analysis, resumes, job_descriptions, history)
+│   │   ├── services/             # Business logic, PyMuPDF/DOCX parsing, matching orchestration
+│   │   ├── utils/                # Argon2id/JWT security utilities and rate limiting
+│   │   ├── nlp/                  # Skill normalization, context classification, education matching
+│   │   ├── matching/             # Exact, semantic, evidence, hybrid matching & scoring
+│   │   ├── ml/                   # XGBoost classifier, SHAP attribution & artifacts
+│   │   └── llm/                  # Optional structured LLM explanation & grounding validator
 │   ├── db/init.sql
 │   ├── tests/
-│   ├── requirements.txt
-│   └── Dockerfile
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   ├── services/
-│   │   ├── hooks/
-│   │   ├── context/
-│   │   └── styles/
-│   ├── nginx.conf
-│   └── Dockerfile
-└── docker-compose.yml
+│   ├── .env.example
+│   ├── .gitignore
+│   └── requirements.txt
+│
+├── .gitignore
+└── README.md
 ```
 
-## Quick Start
+---
 
-### Option 1: Docker Compose (Full Stack)
+## Local Development & Testing
+
+### 1. Backend Setup
 ```bash
-docker compose up --build -d
+cd backend
+python -m venv .venv
+.venv\Scripts\activate            # Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env            # Update DATABASE_URL and SECRET_KEY
+alembic upgrade head
+uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
-- Frontend: `http://localhost:3000`
-- Backend API & Swagger docs: `http://localhost:8000/docs`
+- API Root: `http://127.0.0.1:8000/`
+- Health Check: `http://127.0.0.1:8000/health`
+- Swagger Docs: `http://127.0.0.1:8000/docs`
 
-### Option 2: Local Development
-1. Start PostgreSQL (`docker compose up -d postgres` or local PostgreSQL).
-2. Backend:
+### 2. Frontend Setup
+```bash
+cd frontend
+npm install
+npm run dev
+```
+- Local UI: `http://localhost:5173` (proxies `/api` and `/health` to `http://127.0.0.1:8000` via `vite.config.js`).
+
+### 3. Run Tests
+```bash
+cd backend
+pytest -v
+```
+
+---
+
+## Render & Neon PostgreSQL Deployment
+
+### Database (Neon PostgreSQL)
+1. Create a Neon PostgreSQL database and copy its pooled/direct connection string:
+   `postgresql://USER:PASSWORD@YOUR-ENDPOINT.neon.tech/neondb?sslmode=require`
+2. Run Alembic migrations once against Neon:
    ```bash
    cd backend
-   .venv\Scripts\activate
+   set DATABASE_URL=postgresql+psycopg://USER:PASSWORD@YOUR-ENDPOINT.neon.tech/neondb?sslmode=require
    alembic upgrade head
-   uvicorn app.main:app --reload --port 8000
    ```
-3. Frontend:
-   ```bash
-   cd frontend
-   npm install
-   npm run dev
-   ```
-4. Run Tests:
-   ```bash
-   cd backend
-   pytest -v
-   ```
+   *(Application `config.py` automatically normalizes `postgres://` and `postgresql://` URIs to `postgresql+psycopg://` and enforces `sslmode=require` for `.neon.tech` hosts.)*
+
+### Backend (Render Web Service)
+- **Root Directory**: `backend`
+- **Build Command**: `pip install -r requirements.txt`
+- **Start Command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- **Environment Variables**:
+  - `DATABASE_URL`: Neon PostgreSQL URI
+  - `SECRET_KEY`: Strong random hex string
+  - `CORS_ORIGINS`: Deployed frontend URL (e.g., `https://careerfit-frontend.onrender.com`)
+  - `FRONTEND_URL`: Deployed frontend URL
+  - `COOKIE_SECURE`: `true`
+  - `COOKIE_SAMESITE`: `none` (required for cross-origin HTTPS cookies when frontend and backend are on separate domains)
+
+### Stateless File Handling
+Uploaded PDF/DOCX resumes are processed strictly in memory via `PyMuPDF` and `python-docx` without relying on Render's ephemeral local filesystem; extracted text, structured skills, and compatibility reports are stored persistently in PostgreSQL.

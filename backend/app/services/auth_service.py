@@ -11,15 +11,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.core.rate_limiter import login_rate_limiter
-from app.core.security import (
-    create_access_token,
-    generate_secure_token,
-    hash_password,
-    hash_token,
-    verify_password,
-)
-from app.database.auth_schemas import (
+from app.models.models import AuthToken, User
+from app.schemas.auth_schemas import (
     AuthResponse,
     ForgotPasswordRequest,
     LoginRequest,
@@ -27,8 +20,15 @@ from app.database.auth_schemas import (
     ResetPasswordRequest,
     UserPublic,
 )
-from app.database.models import AuthToken, User
 from app.services.email_service import send_auth_email
+from app.utils.rate_limiter import login_rate_limiter
+from app.utils.security import (
+    create_access_token,
+    generate_secure_token,
+    hash_password,
+    hash_token,
+    verify_password,
+)
 
 
 def to_user_public(user: User) -> UserPublic:

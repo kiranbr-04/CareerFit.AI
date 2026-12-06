@@ -6,7 +6,7 @@ import logging
 import re
 from typing import Dict, List, Optional, Tuple
 
-from app.database.schemas import JobDescriptionStructuredData, JobRequirementItem
+from app.schemas.schemas import JobDescriptionStructuredData, JobRequirementItem
 from app.nlp.education_matcher import parse_education_qualifications
 from app.nlp.requirement_classifier import classify_jd_requirement_sentence
 from app.nlp.skill_extractor import extract_skills_and_keywords

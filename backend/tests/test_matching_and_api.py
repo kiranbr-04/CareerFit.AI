@@ -13,8 +13,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.rate_limiter import login_rate_limiter
-from app.database import Base, check_db_health, get_db
+from app.config import is_ssl_enabled_url, normalize_database_url
+from app.database.connection import Base, check_db_health, get_db
 from app.llm.output_validator import LLMOutputValidationError, validate_and_ground_llm_output
 from app.main import app
 from app.matching.hybrid_matcher import run_hybrid_matching
@@ -23,6 +23,7 @@ from app.ml.classifier import classify_requirement_features
 from app.ml.explainability import explain_requirement_prediction
 from app.ml.training import train_and_evaluate_model
 from app.nlp.context_analyzer import classify_sentence_context
+from app.utils.rate_limiter import login_rate_limiter
 from app.nlp.skill_normalizer import extract_taxonomy_matches, normalize_term, seed_taxonomy_to_db
 from app.services.jd_parser import JobDescriptionValidationError, parse_job_description
 from app.services.resume_parser import ResumeValidationError, parse_resume_file
@@ -322,10 +323,31 @@ def test_api_end_to_end_auth_and_matching_workflow():
 
     try:
         with TestClient(app) as client:
-            # 0. Health & Protected route check before login
+            # 0. Root, Docs, Neon URL normalization, Health & Protected route check before login
+            assert normalize_database_url("YOUR_NEON_CONNECTION_STRING") == ""
+            neon_url = normalize_database_url("postgres://user:pass@ep-cool-host.us-east-2.aws.neon.tech/neondb")
+            assert neon_url.startswith("postgresql+psycopg://")
+            assert "sslmode=require" in neon_url
+            assert is_ssl_enabled_url(neon_url) is True
+
+            root_resp = client.get("/")
+            assert root_resp.status_code == 200
+            assert root_resp.json()["status"] == "ok"
+            assert client.get("/docs").status_code == 200
+
             health = client.get("/health")
             assert health.status_code == 200
             assert health.json()["ml_model_loaded"] is True
+
+            if not cleanup_override:
+                db_health = client.get("/health/database")
+                assert db_health.status_code == 200
+                db_json = db_health.json()
+                assert db_json["status"] == "ok"
+                assert db_json["database_connected"] is True
+                assert db_json["tables_accessible"] is True
+                assert "@" not in str(db_json)
+
             assert client.get("/api/v1/analyses").status_code == 401
             assert client.get("/api/v1/auth/me").status_code == 401
 

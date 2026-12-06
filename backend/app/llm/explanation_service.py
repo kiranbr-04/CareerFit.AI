@@ -9,7 +9,7 @@ from typing import List, Tuple
 import httpx
 
 from app.config import get_settings
-from app.database.schemas import (
+from app.schemas.schemas import (
     EducationComparison,
     ExperienceComparison,
     LLMAnalysisExplanation,

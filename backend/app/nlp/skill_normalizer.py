@@ -459,7 +459,7 @@ def extract_taxonomy_matches(text: str) -> Dict[str, dict]:
 
 def seed_taxonomy_to_db(db: Session) -> None:
     """Seed canonical skills and aliases into PostgreSQL if not already present."""
-    from app.database.models import ExtractedSkill, SkillAlias
+    from app.models.models import ExtractedSkill, SkillAlias
 
     existing = {
         row.canonical_name: row

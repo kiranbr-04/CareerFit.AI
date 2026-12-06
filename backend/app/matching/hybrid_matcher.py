@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Dict
 
-from app.database.schemas import KeywordAnalysisSummary
+from app.schemas.schemas import KeywordAnalysisSummary
 from app.matching.evidence_matcher import map_requirements_to_evidence
 from app.matching.exact_matcher import run_exact_and_normalized_matching
 from app.matching.semantic_matcher import compute_semantic_matching

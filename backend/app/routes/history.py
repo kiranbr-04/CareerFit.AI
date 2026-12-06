@@ -7,15 +7,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
-from app.database import get_db
-from app.database.models import User
-from app.database.schemas import (
+from app.database.connection import get_db
+from app.models.models import User
+from app.schemas.schemas import (
     AnalysisCompareRequest,
     AnalysisCompareResponse,
     AnalysisHistoryItem,
     AnalysisResultResponse,
 )
+from app.utils.security import get_current_user
 from app.services.history_service import (
     compare_analyses,
     delete_analysis,

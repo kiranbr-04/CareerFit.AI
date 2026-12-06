@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from app.database.schemas import EvidenceItem, RequirementMatchDetail, ShapFeatureContribution
+from app.schemas.schemas import EvidenceItem, RequirementMatchDetail, ShapFeatureContribution
 from app.matching.semantic_matcher import compute_sentence_similarity_matrix
 from app.ml.classifier import classify_requirement_features
 from app.ml.explainability import explain_requirement_prediction

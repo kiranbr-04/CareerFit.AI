@@ -21,7 +21,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.database import Base
+from app.database.connection import Base
 
 # Use JSONB on PostgreSQL and standard JSON on SQLite for unit tests
 JSONVariant = JSON().with_variant(JSONB, "postgresql")

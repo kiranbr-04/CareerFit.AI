@@ -16,8 +16,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database import get_db
-from app.database.models import AuthToken, User
+from app.database.connection import get_db
+from app.models.models import AuthToken, User
 
 COOKIE_NAME = "careerfit_access_token"
 _password_hasher = PasswordHasher(time_cost=2, memory_cost=65536, parallelism=2)

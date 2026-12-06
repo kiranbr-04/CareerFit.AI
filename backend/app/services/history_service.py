@@ -8,15 +8,15 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.database.models import AnalysisResult, JobDescription, Resume
-from app.database.repositories import get_analysis_with_relations, list_analyses_with_relations
-from app.database.schemas import (
+from app.models.models import AnalysisResult, JobDescription, Resume
+from app.schemas.schemas import (
     AnalysisCompareResponse,
     AnalysisHistoryItem,
     AnalysisResultResponse,
     JobDescriptionDetail,
     ResumeDetail,
 )
+from app.services.repositories import get_analysis_with_relations, list_analyses_with_relations
 from app.services.analysis_service import (
     build_jd_detail,
     build_resume_detail,

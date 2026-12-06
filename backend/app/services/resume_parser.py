@@ -8,7 +8,7 @@ import re
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from app.database.schemas import ResumeStructuredData
+from app.schemas.schemas import ResumeStructuredData
 from app.nlp.education_matcher import parse_education_qualifications
 from app.nlp.skill_extractor import extract_skills_and_keywords
 from app.services.docx_extractor import DOCXExtractionError, extract_docx_structured

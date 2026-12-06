@@ -7,7 +7,7 @@ from typing import Dict, List, Set
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from app.database.schemas import MatchedKeywordItem, MissingKeywordItem, SkillCategoryComparison
+from app.schemas.schemas import MatchedKeywordItem, MissingKeywordItem, SkillCategoryComparison
 from app.nlp.context_analyzer import classify_sentence_context
 from app.nlp.skill_extractor import find_evidence_sentence
 from app.nlp.skill_normalizer import compile_phrase_pattern, get_related_skills, normalize_term

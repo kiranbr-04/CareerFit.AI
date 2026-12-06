@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 from app.config import get_settings
-from app.database.schemas import (
+from app.schemas.schemas import (
     EducationComparison,
     EducationRequirementEvaluation,
     ExperienceComparison,

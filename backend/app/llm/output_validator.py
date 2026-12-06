@@ -8,7 +8,7 @@ from typing import Iterable, Set
 
 from pydantic import ValidationError
 
-from app.database.schemas import LLMAnalysisExplanation
+from app.schemas.schemas import LLMAnalysisExplanation
 from app.nlp.skill_normalizer import extract_taxonomy_matches
 
 

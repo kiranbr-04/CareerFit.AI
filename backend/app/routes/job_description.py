@@ -9,14 +9,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
-from app.database import get_db
-from app.database.models import JobDescription, User
-from app.database.repositories import create_jd_record
-from app.database.schemas import JobDescriptionDetail
+from app.database.connection import get_db
+from app.models.models import JobDescription, User
+from app.schemas.schemas import JobDescriptionDetail
 from app.services.analysis_service import build_jd_detail
 from app.services.history_service import list_job_descriptions
 from app.services.jd_parser import JobDescriptionValidationError, parse_job_description
+from app.services.repositories import create_jd_record
+from app.utils.security import get_current_user
 
 router = APIRouter(prefix="/api/v1/job-descriptions", tags=["Job Descriptions"])
 

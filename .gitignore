@@ -1,17 +1,29 @@
 # Python
 __pycache__/
 *.py[cod]
-*.pyo
-.venv/
+*.pyc
+*$py.class
 venv/
+.venv/
 .pytest_cache/
+*.tmp
+*.temp
+*.log
+
+# Environment Secrets
+.env
 backend/.env
+frontend/.env
+
+# Ephemeral Uploads & Temporary Folders
+uploads/
 backend/uploads/
+tmp/
 
 # Node / Frontend
 node_modules/
+frontend/node_modules/
 frontend/dist/
-frontend/.env
 
 # IDE / OS
 .vscode/

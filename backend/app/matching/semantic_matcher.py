@@ -11,7 +11,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from app.config import get_settings
-from app.database.schemas import MissingKeywordItem, SemanticMatchItem
+from app.schemas.schemas import MissingKeywordItem, SemanticMatchItem
 from app.nlp.skill_normalizer import are_non_equivalent_distinct, are_strictly_distinct_unrelated
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ def _load_sentence_transformer(model_name: str, allow_download: bool):
 
 def is_embedding_model_ready() -> bool:
     settings = get_settings()
-    model, loaded = _load_sentence_transformer(settings.embedding_model, settings.allow_model_download)
+    model, loaded = _load_sentence_transformer(settings.embedding_model, False)
     return loaded and model is not None
 
 

@@ -8,7 +8,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.database.models import (
+from app.models.models import (
     AnalysisResult,
     ExtractedSkill,
     JobDescription,

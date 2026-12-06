@@ -8,14 +8,14 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.core.security import get_current_user
-from app.database import get_db
-from app.database.models import User
-from app.database.repositories import create_resume_record
-from app.database.schemas import ResumeDetail
+from app.database.connection import get_db
+from app.models.models import User
+from app.schemas.schemas import ResumeDetail
 from app.services.analysis_service import build_resume_detail
 from app.services.history_service import delete_resume, get_resume_detail, list_resumes
+from app.services.repositories import create_resume_record
 from app.services.resume_parser import ResumeValidationError, parse_resume_file
+from app.utils.security import get_current_user
 
 router = APIRouter(prefix="/api/v1/resumes", tags=["Resumes"])
 

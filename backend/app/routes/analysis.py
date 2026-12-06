@@ -9,11 +9,11 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.core.security import get_current_user
-from app.database import get_db
-from app.database.models import User
-from app.database.repositories import get_taxonomy_from_db
-from app.database.schemas import AnalysisResultResponse
+from app.database.connection import get_db
+from app.models.models import User
+from app.schemas.schemas import AnalysisResultResponse
+from app.services.repositories import get_taxonomy_from_db
+from app.utils.security import get_current_user
 from app.ml.classifier import get_evaluation_metrics
 from app.services.analysis_service import create_and_run_analysis, parse_weights_json
 from app.services.jd_parser import JobDescriptionValidationError
