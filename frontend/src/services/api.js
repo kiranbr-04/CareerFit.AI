@@ -1,4 +1,69 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+const AUTH_STORAGE_KEY = "careerfit_auth_session";
+
+export function readStoredAuthSession() {
+  try {
+    const raw = window.localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.user) {
+      window.localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
+    }
+    if (parsed.expiresAt && parsed.expiresAt <= Date.now()) {
+      window.localStorage.removeItem(AUTH_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredAuthSession({ user, accessToken, expiresInSeconds }) {
+  try {
+    const existing = readStoredAuthSession();
+    const ttlMs = (expiresInSeconds || 3600) * 1000;
+    window.localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        user,
+        accessToken: accessToken !== undefined ? accessToken : existing?.accessToken || null,
+        expiresAt: Date.now() + ttlMs,
+      })
+    );
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+export function updateStoredAuthUser(user) {
+  if (!user) {
+    clearStoredAuthSession();
+    return;
+  }
+  const existing = readStoredAuthSession();
+  try {
+    window.localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        user,
+        accessToken: existing?.accessToken || null,
+        expiresAt: existing?.expiresAt || Date.now() + 3600 * 1000,
+      })
+    );
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function clearStoredAuthSession() {
+  try {
+    window.localStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 async function handleResponse(response) {
   if (response.status === 204) {
@@ -10,6 +75,10 @@ async function handleResponse(response) {
     : await response.text();
 
   if (!response.ok) {
+    if (response.status === 401 && readStoredAuthSession() && typeof window !== "undefined") {
+      clearStoredAuthSession();
+      window.dispatchEvent(new Event("careerfit:unauthorized"));
+    }
     let message = `Request failed with status ${response.status}`;
     if (data && typeof data === "object") {
       if (Array.isArray(data.detail)) {
@@ -28,9 +97,17 @@ async function handleResponse(response) {
 }
 
 function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (!headers.has("Authorization")) {
+    const stored = readStoredAuthSession();
+    if (stored?.accessToken) {
+      headers.set("Authorization", `Bearer ${stored.accessToken}`);
+    }
+  }
   return fetch(`${API_BASE}${url}`, {
     credentials: "include",
     ...options,
+    headers,
   });
 }
 

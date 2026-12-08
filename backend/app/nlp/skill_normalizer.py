@@ -459,11 +459,12 @@ def extract_taxonomy_matches(text: str) -> Dict[str, dict]:
 
 def seed_taxonomy_to_db(db: Session) -> None:
     """Seed canonical skills and aliases into PostgreSQL if not already present."""
+    from sqlalchemy.orm import selectinload
     from app.models.models import ExtractedSkill, SkillAlias
 
     existing = {
         row.canonical_name: row
-        for row in db.query(ExtractedSkill).all()
+        for row in db.query(ExtractedSkill).options(selectinload(ExtractedSkill.aliases)).all()
     }
     created_any = False
     for entry in TAXONOMY_ENTRIES:

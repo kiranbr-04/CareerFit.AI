@@ -13,6 +13,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -111,7 +112,13 @@ def get_current_user(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed authentication token.") from exc
 
-    session_row = db.get(AuthToken, session_id)
+    row = db.execute(
+        select(AuthToken, User)
+        .join(User, AuthToken.user_id == User.id)
+        .where(AuthToken.id == session_id)
+    ).first()
+    session_row = row[0] if row else None
+    user = row[1] if row else None
     now = datetime.now(timezone.utc)
     if (
         session_row is None
@@ -125,7 +132,6 @@ def get_current_user(
             detail="Session is invalid or has been logged out.",
         )
 
-    user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
